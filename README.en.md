@@ -64,14 +64,33 @@ The GIFs are silent previews; the MP4 files include the complete video and audio
 
 A WeChat group for people working on the same thing — build progress, pitfalls, sourcing.
 
-The code below is for **Duck Replica Group 17** (WeChat disables QR joins once a group reaches 200 members).
+The code below is for the **Microduck Tech Group** (WeChat disables QR joins once a group reaches 200 members).
 
 <div align="center">
-  <img src="assets/wechat-group-17-20261201.png" alt="Duck Replica Group 17 WeChat QR code" width="280">
+  <img src="assets/wechat-group-microduck-tech-20261203.jpg" alt="Microduck Tech Group WeChat QR code" width="280">
   <br>
-  <sub><b>Duck Replica Group 17 · QR code valid before 2026-12-08</b> — WeChat group codes are valid for 7 days<br>
-  If it has expired, open an <a href="https://github.com/fanhao375/microduck-replica/issues">issue</a> and I will post a fresh one</sub>
+  <sub><b>Microduck Tech Group · QR code valid before 2026-12-10</b> — WeChat group codes are valid for 7 days<br>
+  If it has expired, open an <a href="https://github.com/Doomking/microduck-wuxianguanghe/issues">issue</a> and I will post a fresh one</sub>
 </div>
+
+---
+
+## Follow me
+
+This repository is maintained by **无限光河 (Infinite Light River)**. Build progress and pitfall notes are posted on these platforms — scan to follow:
+
+<table>
+<thead>
+<tr><th>Bilibili</th><th>Xiaohongshu (RED)</th><th>Douyin</th></tr>
+</thead>
+<tbody>
+<tr>
+<td align="center" valign="middle" width="210"><a href="https://space.bilibili.com/3546592221071946"><img src="assets/social/bilibili-wuxianguanghe.jpg" alt="Bilibili: 无限光河" width="200"></a><br><sub><b>无限光河</b><br>UID 3546592221071946</sub></td>
+<td align="center" valign="middle" width="210"><img src="assets/social/xiaohongshu-wuxianguanghe.jpg" alt="Xiaohongshu: 无限光河" width="200"><br><sub><b>无限光河</b><br>Xiaohongshu ID 27217067205</sub></td>
+<td align="center" valign="middle" width="210"><img src="assets/social/douyin-wuxianguanghe.jpg" alt="Douyin: 无限光河" width="200"><br><sub><b>@无限光河</b><br>Douyin ID doomking95</sub></td>
+</tr>
+</tbody>
+</table>
 
 ---
 
@@ -299,9 +318,3 @@ Paths are relative to this repository's root. Mechanical CAD is maintained in a 
 Code, simulation assets and bundled models have separate licences. See [licensing and attribution](NOTICE.md) and the [model terms](software/image/overlay/usr/share/doc/microduck/模型说明.txt); **the replica image is for personal non-commercial builds and must not be distributed with paid products**.
 
 This third-party project is not affiliated with or endorsed by Pollen Robotics.
-
-### ❤️ Support the author
-
-This project has grown through hands-on assembly, debugging, software development and documentation. If the resources and tools have helped you, a Star ⭐, bug report or build story is always welcome. You can also leave a voluntary tip to buy the author a coffee and support continued maintenance. Thank you to everyone helping the duck along.
-
-<p align="center"><a href="assets/wechat-support.jpg"><img src="assets/wechat-support.jpg" alt="WeChat tip QR code; click to view the original image" width="240"></a><br><sub>Optional support via WeChat · Click the image for full size</sub></p>
