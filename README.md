@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-> **Fork 说明**：本仓库（`microduck-guanghe`）是 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) 的个人 fork，已同步至上游最新 `e56ddbd`（2026-12-03，含 2026.12.2 / 2026.12.3 发布）。
+> **Fork 说明**：本仓库（`microduck-wuxianguanghe`）是 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) 的个人 fork，已同步至上游最新 `e56ddbd`（2026-12-03，含 2026.12.2 / 2026.12.3 发布）。
 
 基于 [Pollen Robotics Microduck](https://pollen-robotics.com/microduck/) 的第三方整机复刻项目，提供从采购、打印、装配到标定、控制和训练的资料。
 
