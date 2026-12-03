@@ -66,14 +66,33 @@
 
 有人在做同样的事，凑了个微信群一起讨论复刻进度、踩过的坑、元件采购。
 
-下面是**鸭子复刻群 17**的二维码（微信群满 200 人后无法扫码加入）。
+下面是**Microduck 技术交流群**的二维码（微信群满 200 人后无法扫码加入）。
 
 <div align="center">
-  <img src="assets/wechat-group-17-20261201.png" alt="鸭子复刻群 17 微信二维码" width="280">
+  <img src="assets/wechat-group-microduck-tech-20261203.jpg" alt="Microduck 技术交流群微信二维码" width="280">
   <br>
-  <sub><b>鸭子复刻群 17 · 二维码在 2026-12-08 前有效</b>（微信群码 7 天自动失效）<br>
-  过期了请开个 <a href="https://github.com/fanhao375/microduck-replica/issues">issue</a> 说一声，我会换上新的</sub>
+  <sub><b>Microduck 技术交流群 · 二维码在 2026-12-10 前有效</b>（微信群码 7 天自动失效）<br>
+  过期了请开个 <a href="https://github.com/Doomking/microduck-wuxianguanghe/issues">issue</a> 说一声，我会换上新的</sub>
 </div>
+
+---
+
+## 关注我
+
+本仓库由 **无限光河** 维护，复刻进度与踩坑记录会发在下面这些平台，扫码关注：
+
+<table>
+<thead>
+<tr><th>B 站</th><th>小红书</th><th>抖音</th></tr>
+</thead>
+<tbody>
+<tr>
+<td align="center" valign="middle" width="210"><a href="https://space.bilibili.com/3546592221071946"><img src="assets/social/bilibili-wuxianguanghe.jpg" alt="B 站：无限光河" width="200"></a><br><sub><b>无限光河</b><br>UID 3546592221071946</sub></td>
+<td align="center" valign="middle" width="210"><img src="assets/social/xiaohongshu-wuxianguanghe.jpg" alt="小红书：无限光河" width="200"><br><sub><b>无限光河</b><br>小红书号 27217067205</sub></td>
+<td align="center" valign="middle" width="210"><img src="assets/social/douyin-wuxianguanghe.jpg" alt="抖音：无限光河" width="200"><br><sub><b>@无限光河</b><br>抖音号 doomking95</sub></td>
+</tr>
+</tbody>
+</table>
 
 ---
 
@@ -302,9 +321,3 @@
 代码、仿真素材和镜像内模型分别适用各自许可，详见[许可与署名](NOTICE.md)及[模型使用条款](software/image/overlay/usr/share/doc/microduck/模型说明.txt)。**复刻镜像仅供个人非商业复刻，不得随收费产品分发。**
 
 本项目与 Pollen Robotics 无隶属关系，未获其背书。
-
-### ❤️ 支持作者
-
-从装配、调试到软件和文档，这个项目是靠一次次尝试积累起来的。如果这些资料和工具帮到了你，欢迎点个 Star ⭐、反馈问题或分享复刻经验；也可以自愿打赏，请作者喝杯咖啡，支持项目继续维护。感谢每一位鸭友的支持。
-
-<p align="center"><a href="assets/alipay-support.jpg"><img src="assets/alipay-support.jpg" alt="支付宝打赏二维码，点击查看原图" width="240"></a><br><sub>支付宝扫码支持 · 点击图片查看原图</sub></p>
