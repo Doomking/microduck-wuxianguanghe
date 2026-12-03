@@ -1,6 +1,7 @@
-# Fork 说明（microduck-replica-fork 分支）
+# Fork 说明（master 分支）
 
 - 本分支由 `microduck-guanghe` 的 `replica/` 子树重构而来：子树提升为仓库根目录，内容来源为 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica)。
+- 2026-12-03：分支由 `microduck-replica-fork` 更名为 `master` 并设为仓库默认分支（与上游一致）。
 - 2026-12-03：合并上游 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) `master` 至 `e56ddbd`（含 2026.12.2 / 2026.12.3 官方发布）。
 - 原 Microduck-kissqy 内容（`microduck-hd1910/`、`versions/`、原 `docs/`、`hardware/`、`scripts/` 及根级 kissqy 文档与推送脚本）已自本分支移除；旧提交历史中仍保留这些内容，相应许可不变。
 - 上游同步：`git fetch fanhao375 master && git merge fanhao375/master`（`fanhao375` = https://github.com/fanhao375/microduck-replica.git）。
