@@ -1,0 +1,105 @@
+"""端到端语音链路仿真：mock 千问 WSS＋假 robot，无真云端/真鸭子验证整条控制流。"""
+import asyncio
+import time
+import unittest
+
+from voice_client import RealtimeClient, VoiceSession
+from voice_tools import ToolExecutor
+from mock_realtime import MockRealtimeServer, tool_call_event, audio_event
+from test_voice_tools import FakeRobot
+from duck_voice import realtime_url
+
+
+class SessionSim(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.mock = MockRealtimeServer()
+        self.port = await self.mock.start()
+        # 建会话脚本：session.update → session.updated。
+        self.mock.on('session.update', [{'type': 'session.updated'}])
+        self.robot = FakeRobot()
+        self.phrases, self.audio = [], []
+        self.config = {'base_url': f'ws://127.0.0.1:{self.port}', 'model': 'mock', 'api_key': 'k',
+                       'mode': 'vad', 'voice': 'Tina', 'system_prompt': 'hi', 'fixed_phrase': True}
+
+    async def asyncTearDown(self):
+        await self.mock.stop()
+
+    async def wait_type(self, t, timeout=1.0):
+        # 等 mock 服务端任务处理完某类客户端消息（send 与服务端处理是异步竞态）。
+        deadline = time.monotonic() + timeout
+        while t not in self.mock.types():
+            if time.monotonic() > deadline:
+                break
+            await asyncio.sleep(0.01)
+
+    def make_session(self, pad_state=None):
+        url = realtime_url(self.config['base_url'], self.config['model'])
+        client = RealtimeClient(url, {'Authorization': 'Bearer k'})
+        ex = ToolExecutor(self.robot, pad_state=pad_state)
+        return VoiceSession(client, ex, self.config, self.audio.append, self.phrases.append,
+                            tools=[{'name': 'duck_move'}])
+
+    async def test_setup_sends_session_update(self):
+        s = self.make_session()
+        await s.setup()
+        self.assertIn('session.update', self.mock.types())
+        upd = [e for e in self.mock.received if e['type'] == 'session.update'][0]
+        self.assertEqual(upd['session']['voice'], 'Tina')
+        self.assertEqual(upd['session']['instructions'], 'hi')
+        self.assertEqual(upd['session']['turn_detection'], {'type': 'server_vad'})
+        await s.client.close()
+
+    async def test_motion_tool_fixed_phrase_suppresses_model_audio(self):
+        # 前进→执行 robot.move→播「前进了」，不回 response.create（抑制模型自由音频）。
+        self.mock.on('input_audio_buffer.append', [tool_call_event('c1', 'duck_move', {'vx': 0.1})])
+        s = self.make_session(pad_state=lambda: ({}, {'lx': 0, 'ly': 0}, None))
+        await s.setup()
+        await s.send_audio('AAAA')
+        action = await s.handle_event(await s.client.recv())
+        self.assertEqual(action['action'], 'fixed_phrase')
+        self.assertEqual(action['phrase'], '前进了')
+        self.assertEqual(self.phrases, ['前进了'])
+        self.assertIn('robot.move', self.robot.methods())
+        await self.wait_type('conversation.item.create')
+        self.assertIn('conversation.item.create', self.mock.types())  # 工具结果回了模型
+        self.assertNotIn('response.create', self.mock.types())        # 没让模型发声
+        await s.client.close()
+
+    async def test_conversation_plays_model_audio(self):
+        self.mock.on('input_audio_buffer.append', [audio_event('BBBB')])
+        s = self.make_session()
+        await s.setup()
+        await s.send_audio('AAAA')
+        action = await s.handle_event(await s.client.recv())
+        self.assertEqual(action['action'], 'play_audio')
+        self.assertEqual(self.audio, ['BBBB'])
+        await s.client.close()
+
+    async def test_active_pad_yields_and_lets_model_speak(self):
+        # 手柄活跃→运动让位→不播「前进了」、不发 robot.move，让模型解释。
+        self.mock.on('input_audio_buffer.append', [tool_call_event('c1', 'duck_move', {'vx': 0.1})])
+        s = self.make_session(pad_state=lambda: ({'a': True}, {}, 0.0))
+        await s.setup()
+        await s.send_audio('AAAA')
+        action = await s.handle_event(await s.client.recv())
+        self.assertEqual(action['action'], 'model_response')
+        self.assertTrue(action['result']['yielded'])
+        self.assertEqual(self.phrases, [])
+        self.assertNotIn('robot.move', self.robot.methods())
+        await self.wait_type('response.create')
+        self.assertIn('response.create', self.mock.types())
+        await s.client.close()
+
+    async def test_relax_fixed_phrase_with_readback(self):
+        self.mock.on('input_audio_buffer.append', [tool_call_event('c1', 'duck_relax', {})])
+        s = self.make_session()
+        await s.setup()
+        await s.send_audio('AAAA')
+        action = await s.handle_event(await s.client.recv())
+        self.assertEqual(action['phrase'], '已卸力')
+        self.assertIn('robot.relax', self.robot.methods())
+        await s.client.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

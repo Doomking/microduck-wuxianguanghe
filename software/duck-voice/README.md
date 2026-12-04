@@ -3,12 +3,17 @@
 原生端到端语音（千问 Qwen-Omni-Realtime，音频进音频出，板侧不拼 ASR/TTS）＋语音控制全生命周期＋图像识别。
 设计与决策见 [`docs/端到端语音方案.md`](../../docs/端到端语音方案.md)。
 
-## 现状（阶段 1 骨架）
+## 现状（阶段 1＋2 核心，仿真验证）
 
-- `duck_voice.py`：**纯逻辑已实现并单测**（`test_duck_voice.py`，14 项）——
-  响应分流（运动→固定短语/对话→模型音频）、固定短语映射、手柄活跃仲裁、WSS 协议消息构造、配置读取、事件分发。
-- `RealtimeSession`/`VoiceDaemon`：协议时序与编排骨架；**音频/robotd/唤醒/云端为集成点**（需 API Key 与硬件）。
+- `duck_voice.py`：纯逻辑（`test_duck_voice.py`，14 项）——响应分流、固定短语映射、手柄活跃仲裁、WSS 协议消息、配置读取。
+- `voice_tools.py`：**受控工具执行器**（`test_voice_tools.py`，11 项）——活跃手柄仲裁、模式/扭矩守卫、
+  工具→robotd RPC、卸力回读确认、关机维护守卫。
+- `voice_client.py`：**WSS 客户端＋会话编排**——RealtimeClient（websockets）＋VoiceSession（建会话/执行工具/响应分流）。
+- `mock_realtime.py`＋`test_voice_session.py`：**仿真台**（5 项）——mock 千问 WSS＋假 robot，无真云端/真鸭子
+  跑通「建会话→前进→固定短语并抑制模型音频」「对话→模型音频」「手柄活跃→让位」「卸力→回读＋固定短语」。
 - `duck-voice.service`：systemd 单元（集成后启用）。
+
+**合计 30 项测试通过。** 仿真验「对不对」；真机/真云端验「好不好」。
 
 ## 集成点（阶段 2/3）
 
@@ -29,5 +34,6 @@ Studio「设置 → 端到端语音」填 API 地址/Key/模型/系统 Prompt/�
 ## 测试
 
 ```sh
-cd software/duck-voice && python3 -m unittest test_duck_voice -v
+cd software/duck-voice && python3 -m unittest test_duck_voice test_voice_tools test_voice_session -v
+# 链路仿真需绑定本地 WebSocket 端口（沙箱外运行）。
 ```
