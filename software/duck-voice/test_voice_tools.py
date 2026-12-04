@@ -111,6 +111,31 @@ class ExecutorTests(unittest.TestCase):
         self.assertTrue(r['accepted'])
         self.assertIn('robot.shutdown', robot.methods())
 
+    def test_avoidance_vetoes_motion(self):
+        # 避障 stop → 否决运动，不发 robot.move（最高优先）。
+        robot = FakeRobot()
+        ex = ToolExecutor(robot, avoidance=lambda: {'action': 'stop', 'reason': '前方障碍'})
+        r = run(ex.execute('duck_move', {'vx': 0.1}))
+        self.assertFalse(r['accepted'])
+        self.assertTrue(r['avoided'])
+        self.assertNotIn('robot.move', robot.methods())
+
+    def test_avoidance_clear_allows_motion(self):
+        robot = FakeRobot()
+        ex = ToolExecutor(robot, avoidance=lambda: {'action': 'clear'})
+        r = run(ex.execute('duck_move', {'vx': 0.1}))
+        self.assertTrue(r['accepted'])
+        self.assertIn('robot.move', robot.methods())
+
+    def test_avoidance_priority_over_idle_pad(self):
+        # 即便手柄 idle（语音本可优先），避障仍否决。
+        robot = FakeRobot()
+        ex = ToolExecutor(robot, pad_state=lambda: ({}, {}, None),
+                          avoidance=lambda: {'action': 'stop', 'reason': '前方落差'})
+        r = run(ex.execute('duck_move', {'vx': 0.1}))
+        self.assertFalse(r['accepted'])
+        self.assertTrue(r['avoided'])
+
     def test_step_direction_velocity(self):
         robot = FakeRobot()
         ex = ToolExecutor(robot)

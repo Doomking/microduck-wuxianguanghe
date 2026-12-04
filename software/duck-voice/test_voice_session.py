@@ -32,10 +32,10 @@ class SessionSim(unittest.IsolatedAsyncioTestCase):
                 break
             await asyncio.sleep(0.01)
 
-    def make_session(self, pad_state=None):
+    def make_session(self, pad_state=None, avoidance=None):
         url = realtime_url(self.config['base_url'], self.config['model'])
         client = RealtimeClient(url, {'Authorization': 'Bearer k'})
-        ex = ToolExecutor(self.robot, pad_state=pad_state)
+        ex = ToolExecutor(self.robot, pad_state=pad_state, avoidance=avoidance)
         return VoiceSession(client, ex, self.config, self.audio.append, self.phrases.append,
                             tools=[{'name': 'duck_move'}])
 
@@ -88,6 +88,19 @@ class SessionSim(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('robot.move', self.robot.methods())
         await self.wait_type('response.create')
         self.assertIn('response.create', self.mock.types())
+        await s.client.close()
+
+    async def test_avoidance_vetoes_voice_motion(self):
+        # 语音「前进」但前方障碍 → 避障否决 → 不播「前进了」、不动，让模型解释。
+        self.mock.on('input_audio_buffer.append', [tool_call_event('c1', 'duck_move', {'vx': 0.1})])
+        s = self.make_session(avoidance=lambda: {'action': 'stop', 'reason': '前方障碍'})
+        await s.setup()
+        await s.send_audio('AAAA')
+        action = await s.handle_event(await s.client.recv())
+        self.assertEqual(action['action'], 'model_response')
+        self.assertTrue(action['result']['avoided'])
+        self.assertEqual(self.phrases, [])
+        self.assertNotIn('robot.move', self.robot.methods())
         await s.client.close()
 
     async def test_relax_fixed_phrase_with_readback(self):

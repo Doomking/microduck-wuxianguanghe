@@ -26,9 +26,10 @@ class ToolExecutor:
     maintenance：可调用，返回阻塞原因（软件更新/标定中）或 None。
     """
     def __init__(self, robot, pad_state=None, clock=time.monotonic, pad_window=1.0,
-                 maintenance=None, timeout=8.0, poll=0.1):
+                 maintenance=None, timeout=8.0, poll=0.1, avoidance=None):
         self.robot = robot
         self.pad_state = pad_state
+        self.avoidance = avoidance  # 可调用→避障决策；最高优先，否决一切运动源
         self.clock = clock
         self.pad_window = pad_window
         self.maintenance = maintenance
@@ -48,6 +49,12 @@ class ToolExecutor:
             return {'accepted': True, 'image': None}  # 集成：mediad 抽帧
         if not is_motion_tool(name):
             return {'accepted': False, 'reason': f'未知工具 {name}'}
+
+        # 0) 避障反射最高优先：障碍/落差 → 否决运动（手柄/语音一切源都让位）。
+        if self.avoidance is not None:
+            decision = self.avoidance()
+            if decision.get('action') != 'clear':
+                return {'accepted': False, 'avoided': True, 'reason': decision.get('reason') or '避障反射否决运动'}
 
         # 1) 活跃手柄仲裁：手柄正在操作 → 运动让位（对话不受影响，由上层保证）。
         if self.pad_state is not None:
