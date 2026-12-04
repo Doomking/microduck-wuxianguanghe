@@ -1,0 +1,111 @@
+{
+ "_source": [
+  "docs/硬件规格速查.md#舵机-id-分配",
+  "tools/servo-web/directions.json",
+  "commit 1d1ee0a"
+ ],
+ "bus": {
+  "protocol": "Feetech HD-1910（2026 版协议手册）",
+  "baud": 1000000,
+  "half_duplex": true
+ },
+ "servos": [
+  {
+   "id": 20,
+   "group": "left_leg",
+   "joint": "hip_yaw"
+  },
+  {
+   "id": 21,
+   "group": "left_leg",
+   "joint": "hip_roll"
+  },
+  {
+   "id": 22,
+   "group": "left_leg",
+   "joint": "hip_pitch"
+  },
+  {
+   "id": 23,
+   "group": "left_leg",
+   "joint": "knee"
+  },
+  {
+   "id": 24,
+   "group": "left_leg",
+   "joint": "ankle"
+  },
+  {
+   "id": 30,
+   "group": "neck_head_mouth",
+   "joint": "neck_pitch"
+  },
+  {
+   "id": 31,
+   "group": "neck_head_mouth",
+   "joint": "head_pitch"
+  },
+  {
+   "id": 32,
+   "group": "neck_head_mouth",
+   "joint": "head_yaw"
+  },
+  {
+   "id": 33,
+   "group": "neck_head_mouth",
+   "joint": "head_roll"
+  },
+  {
+   "id": 34,
+   "group": "neck_head_mouth",
+   "joint": "mouth"
+  },
+  {
+   "id": 10,
+   "group": "right_leg",
+   "joint": "hip_yaw"
+  },
+  {
+   "id": 11,
+   "group": "right_leg",
+   "joint": "hip_roll"
+  },
+  {
+   "id": 12,
+   "group": "right_leg",
+   "joint": "hip_pitch"
+  },
+  {
+   "id": 13,
+   "group": "right_leg",
+   "joint": "knee"
+  },
+  {
+   "id": 14,
+   "group": "right_leg",
+   "joint": "ankle"
+  }
+ ],
+ "directions": {
+  "file": "tools/servo-web/directions.json",
+  "note": "飞特版 15 颗全 -1（2026-09-20 实机逐颗核对）；改 ± 走调试台页面"
+ },
+ "imu": {
+  "id": 200,
+  "chip": "LSM6DSV16X",
+  "sync_read_order": "last",
+  "reason": "防 #20 撞帧（commit 1d1ee0a）",
+  "fusion": "芯片 SFLP 出四元数，主机不跑融合"
+ },
+ "zero_position": 2048,
+ "calibration": {
+  "servo_offset_backup": "tools/servo-web/calib/",
+  "directions": "tools/servo-web/directions.json",
+  "robot_model": "Studio 标定一次写入 robotd 配置（鸭子 state 目录）：零位读数+方向+限位+IMU 方向"
+ },
+ "protocol_notes": [
+  "HD-1910 不认扭矩开关写 128",
+  "位置校准用 0x0B",
+  "第 15 颗是嘴 ID 34；策略 obs[1,61]→act[1,14]"
+ ]
+}

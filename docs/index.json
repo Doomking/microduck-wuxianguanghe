@@ -1,0 +1,205 @@
+{
+ "_note": "机器可读文档索引。status: current=现行结论 / log=追加流水 / archive=过期或旧流程，AI 引用前先看 status。新文档登记于此。",
+ "docs": [
+  {
+   "path": "README.md",
+   "topic": "首页/镜像入口/装配视频",
+   "status": "current"
+  },
+  {
+   "path": "README.en.md",
+   "topic": "首页英文",
+   "status": "current"
+  },
+  {
+   "path": "NOTICE.md",
+   "topic": "署名与许可",
+   "status": "current"
+  },
+  {
+   "path": "CONTEXT.md",
+   "topic": "术语：校准/标定/标定模式",
+   "status": "current"
+  },
+  {
+   "path": "AGENTS.md",
+   "topic": "AI 操作手册",
+   "status": "current"
+  },
+  {
+   "path": "Makefile",
+   "topic": "命令入口",
+   "status": "current"
+  },
+  {
+   "path": "docs/README.md",
+   "topic": "文档导航",
+   "status": "current"
+  },
+  {
+   "path": "docs/playbooks/新鸭整机.md",
+   "topic": "端到端装机 playbook",
+   "status": "current"
+  },
+  {
+   "path": "docs/playbooks/维护与发布.md",
+   "topic": "同步/发布/维护 playbook",
+   "status": "current"
+  },
+  {
+   "path": "docs/state.md",
+   "topic": "鸭子状态快照",
+   "status": "current"
+  },
+  {
+   "path": "docs/troubleshooting.md",
+   "topic": "排障表",
+   "status": "current"
+  },
+  {
+   "path": "docs/上手指南/SD卡烧录步骤.md",
+   "topic": "烧卡 7 步速查",
+   "status": "current"
+  },
+  {
+   "path": "docs/上手指南/README.md",
+   "topic": "首次使用指南",
+   "status": "current"
+  },
+  {
+   "path": "hardware/bus-map.json",
+   "topic": "舵机 ID/关节/方向/IMU/读顺序",
+   "status": "current"
+  },
+  {
+   "path": "hardware/README.md",
+   "topic": "硬件工程导航",
+   "status": "current"
+  },
+  {
+   "path": "docs/硬件规格速查.md",
+   "topic": "电气/总线/ID 分配速查",
+   "status": "current"
+  },
+  {
+   "path": "docs/执行器选型.md",
+   "topic": "舵机选型对比",
+   "status": "current"
+  },
+  {
+   "path": "docs/不打HAT.md",
+   "topic": "不打 HAT 接线",
+   "status": "current"
+  },
+  {
+   "path": "software/studio/README.md",
+   "topic": "Studio 中控",
+   "status": "current"
+  },
+  {
+   "path": "software/image/README.md",
+   "topic": "镜像构建与发布",
+   "status": "current"
+  },
+  {
+   "path": "software/image/烧录和第一次使用.md",
+   "topic": "烧录配网详细版",
+   "status": "current"
+  },
+  {
+   "path": "software/updater/README.md",
+   "topic": "签名升级",
+   "status": "current"
+  },
+  {
+   "path": "software/training/README.md",
+   "topic": "训练工程",
+   "status": "current"
+  },
+  {
+   "path": "software/training-studio/README.md",
+   "topic": "训练网页实验管理",
+   "status": "current"
+  },
+  {
+   "path": "tools/servo-web/README.md",
+   "topic": "舵机调试台",
+   "status": "current"
+  },
+  {
+   "path": "tools/servo-web/远程排查交接.md",
+   "topic": "远程 AI 排查流程",
+   "status": "current"
+  },
+  {
+   "path": "tools/README.md",
+   "topic": "工具导航",
+   "status": "current"
+  },
+  {
+   "path": "BOM/README.md",
+   "topic": "采购清单",
+   "status": "current"
+  },
+  {
+   "path": "docs/upstream-status.json",
+   "topic": "上游状态机器可读",
+   "status": "current"
+  },
+  {
+   "path": "docs/官方更新跟踪.md",
+   "topic": "上游更新与适配建议",
+   "status": "current"
+  },
+  {
+   "path": "docs/软件来源与我们的改动.md",
+   "topic": "上游来源与本仓修改",
+   "status": "current"
+  },
+  {
+   "path": "docs/HD-1910训练前数据清单.md",
+   "topic": "训练前数据清单",
+   "status": "current"
+  },
+  {
+   "path": "构建日志.md",
+   "topic": "装机流水",
+   "status": "log"
+  },
+  {
+   "path": "调试记录.md",
+   "topic": "调试流水",
+   "status": "log"
+  },
+  {
+   "path": "踩坑记录.md",
+   "topic": "坑流水",
+   "status": "log"
+  },
+  {
+   "path": "PROGRESS.md",
+   "topic": "历史研究进度",
+   "status": "log"
+  },
+  {
+   "path": "docs/项目研究归档.md",
+   "topic": "研究归档",
+   "status": "archive"
+  },
+  {
+   "path": "docs/历史更新.md",
+   "topic": "旧更新记录",
+   "status": "archive"
+  },
+  {
+   "path": "docs/HD1910-20261012-kissqy整套上机.md",
+   "topic": "kissqy 旧流程实测",
+   "status": "archive"
+  },
+  {
+   "path": "docs/HD1910-20261011-kissqy-walk上机实测.md",
+   "topic": "kissqy 旧流程实测",
+   "status": "archive"
+  }
+ ]
+}
