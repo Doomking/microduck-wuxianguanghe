@@ -19,6 +19,7 @@ import tempfile
 import time
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # refresh1104（-I 隔离模式需显式加，才能 import build）
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'updater'))
 from bootstrap import profile, verify_tree
 from control import Engine
