@@ -60,6 +60,7 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual((destination/'password.json').read_text(),'legacy')
     def test_engine_service_boundary_disables_factory_host_and_unrelated_units(self):
         self.assertTrue(allowed('systemctl',['restart','microduck-studio','duck-echo']))
+        self.assertTrue(allowed('systemctl',['restart','duck-voice']))
         for program,args,offline in [('systemd-run',['--','systemctl','restart','btd'],False),
                 ('systemctl',['restart','robotd'],False),('systemctl',['restart','updaterd'],False),
                 ('systemctl',['restart','duck-echo'],True),('systemctl',['show','robotd'],True)]:
@@ -72,7 +73,7 @@ class Bootstrap(unittest.TestCase):
         self.assertIn('studio/run.py',text)
         self.assertNotIn('studio/server.py',text)
         self.assertIn('action = "none"',text)
-        self.assertIn('units = ["microduck-studio", "duck-echo"]',profile('/'))
+        self.assertIn('units = ["microduck-studio", "duck-echo", "duck-voice"]',profile('/'))
 
     def test_stable_units_matched_helper_and_external_state(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -86,6 +87,9 @@ class Bootstrap(unittest.TestCase):
             self.assertIn('--speech-deps /opt/microduck/resources/asr-deps',voice)
             self.assertIn('ECHO_VOICE_MODE=actions',voice)
             self.assertIn('microduck-voice-prepare.service',voice)
+            dv=(root/'etc/systemd/system/duck-voice.service').read_text()
+            self.assertIn('current/duck-voice/duck_voice.py',dv)
+            self.assertIn('voice-realtime.json',dv)
             self.assertIn('current/studio/deploy/microduck-helper',(root/'usr/local/sbin/microduck-helper').read_text())
             self.assertTrue((root/'usr/local/lib/microduck-updater/updaterd').is_file())
             self.assertNotIn('robotd', (root/'etc/systemd/system/microduck-updater-engine.service').read_text().split('ExecStart=')[1])

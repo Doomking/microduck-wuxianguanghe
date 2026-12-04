@@ -68,7 +68,8 @@ def build(repo, ref, version, output, signing_key, public_key, minisign='minisig
     if native_mediad is not None and native_padd is None:
         raise ValueError('mediad is only published inside a controller bundle with explicit robotd and padd inputs')
     revision=subprocess.check_output(['git','-C',str(repo),'rev-parse','--verify',ref+'^{commit}'],text=True).strip()
-    frozen=subprocess.check_output(['git','-C',str(repo),'archive','--format=tar',revision,'software/studio','software/duck-echo'])
+    # 冻结树含 studio/duck-echo/duck-voice；runtime_path 白名单过滤进包。
+    frozen=subprocess.check_output(['git','-C',str(repo),'archive','--format=tar',revision,'software/studio','software/duck-echo','software/duck-voice'])
     contracts=frozen_voice_contract(frozen)
     # 冻结树里的原生程序审核身份只要还有一项是占位值，什么包都不打（包括只带软件的包）：
     # 装到鸭子上的中控 / 小助手会拿这些常量去认程序，占位值不能进任何发布包。

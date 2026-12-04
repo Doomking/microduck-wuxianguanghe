@@ -14,6 +14,8 @@ _VERSION = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0
 VOICE = {'duck_echo.py','audio_control.py','continuous_audio.py','music_feel.py',
          'rnnoise_filter.py','rnnoise_stream.c','build_rnnoise.py','microphone_inputs.py',
          'music_interaction.py','speech_control.py','voice_commands.py','pad_mapping.py','duck-echo.service','install.py'}
+# 端到端语音桥运行文件白名单（仅服务模块＋单元；测试/mock/README 不进包）。
+DUCK_VOICE = {'duck_voice.py','voice_tools.py','voice_client.py','voice_avoid.py','duck-voice.service'}
 
 class PackageError(ValueError): pass
 
@@ -31,6 +33,9 @@ def runtime_path(name):
         if allowed and not rel.endswith(('.pyc','.pyo','.key','.pem','.log')): return 'studio/'+rel
     if name.startswith('software/duck-echo/') and len(parts)==3 and parts[-1] in VOICE:
         return 'duck-echo/'+name.rsplit('/',1)[-1]
+    # 端到端语音桥：与 duck-echo 同范式，白名单内文件映射进 duck-voice/。
+    if name.startswith('software/duck-voice/') and len(parts)==3 and parts[-1] in DUCK_VOICE:
+        return 'duck-voice/'+name.rsplit('/',1)[-1]
     return None
 
 def unpack_outer(source, destination):

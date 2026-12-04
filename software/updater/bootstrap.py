@@ -32,14 +32,14 @@ max_archive_entries = 10000
 [component.software]
 install_dir = {q(at('/opt/microduck/software'))}
 keep_previous = 2
-required_files = ["studio/run.py", "studio/web/app.js", "duck-echo/duck_echo.py", "studio/deploy/microduck-helper", "suite-version.json"]
+required_files = ["studio/run.py", "studio/web/app.js", "duck-echo/duck_echo.py", "duck-voice/duck_voice.py", "studio/deploy/microduck-helper", "suite-version.json"]
 max_artifact_bytes = 134217728
 [component.software.source]
 type = "local_dir"
 path = {q(at('/var/lib/microduck-updater/catalog'))}
 [component.software.on_apply]
 action = "{'restart' if live else 'none'}"
-''' + ('units = ["microduck-studio", "duck-echo"]\n' if live else '') + (f'''[component.software.health]
+''' + ('units = ["microduck-studio", "duck-echo", "duck-voice"]\n' if live else '') + (f'''[component.software.health]
 probe = "command"
 program = "/usr/bin/python3"
 args = ["{STABLE}/health.py"]
@@ -104,6 +104,32 @@ RestrictAddressFamilies=AF_UNIX
 [Install]
 WantedBy=multi-user.target
 '''
+# 端到端语音桥单元：纯 Python 服务，运行文件随签名软件包安装到 current/duck-voice/。
+DUCK_VOICE='''[Unit]
+Description=Microduck end-to-end realtime voice bridge
+After=sound.target microduck-studio.service aic3104-init.service
+Wants=microduck-studio.service
+[Service]
+User=radxa
+SupplementaryGroups=audio input robot
+Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+ExecStart=/usr/bin/python3 /opt/microduck/software/current/duck-voice/duck_voice.py daemon --config /var/lib/microduck-studio/voice-realtime.json
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+KillMode=control-group
+Nice=10
+MemoryMax=640M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+[Install]
+WantedBy=multi-user.target
+'''
 MIC='''[Unit]
 Description=Prepare Microduck Mic3R capture route
 After=sound.target aic3104-init.service alsa-restore.service
@@ -153,7 +179,7 @@ NoNewPrivileges=true
 [Install]
 WantedBy=multi-user.target
 '''
-UNITS={'microduck-studio.service':STUDIO,'duck-echo.service':VOICE,'microduck-voice-prepare.service':MIC,
+UNITS={'microduck-studio.service':STUDIO,'duck-echo.service':VOICE,'duck-voice.service':DUCK_VOICE,'microduck-voice-prepare.service':MIC,
        'microduck-updater-engine.service':ENGINE,'microduck-update-control.service':CONTROL}
 STUDIO_OVERRIDE='[Service]\nExecStart=\n'+next(line for line in STUDIO.splitlines() if line.startswith('ExecStart='))+'\n'
 
@@ -359,7 +385,7 @@ def bootstrap(root,package,public_key,engine,engine_command=None,offline=False):
             require_model_idle(robot)
             atomic_json('/run/microduck-updater/protected-services.json',identities())
             stopped=True
-            subprocess.run(['systemctl','stop','microduck-studio','duck-echo'],check=True)
+            subprocess.run(['systemctl','stop','microduck-studio','duck-echo','duck-voice'],check=True)
             require_model_idle(robot)
             legacy=root/'home/radxa/studio-dev/state'; destination=root/'var/lib/microduck-studio'
             if legacy.is_dir():
@@ -378,14 +404,14 @@ def bootstrap(root,package,public_key,engine,engine_command=None,offline=False):
             if not link.exists() and not link.is_symlink(): link.symlink_to('../'+name)
         if live:
             subprocess.run(['systemctl','daemon-reload'],check=True)
-            subprocess.run(['systemctl','start','microduck-updater-engine','microduck-studio','duck-echo'],check=True)
+            subprocess.run(['systemctl','start','microduck-updater-engine','microduck-studio','duck-echo','duck-voice'],check=True)
             from health import wait_healthy
             wait_healthy(90)
             os.close(gate_descriptor);gate_descriptor=None;live_marker.unlink(missing_ok=True)
             subprocess.run(['systemctl','start','microduck-update-control'],check=True)
         return {'version':metadata['version'],'backup':str(backup),'offline':offline}
     except Exception:
-        if live and stopped: subprocess.run(['systemctl','stop','microduck-studio','duck-echo','microduck-update-control','microduck-updater-engine'],check=False)
+        if live and stopped: subprocess.run(['systemctl','stop','microduck-studio','duck-echo','duck-voice','microduck-update-control','microduck-updater-engine'],check=False)
         for name in reversed(replaced):
             target=root/name
             if target.is_dir() and not target.is_symlink(): shutil.rmtree(target)
@@ -396,7 +422,7 @@ def bootstrap(root,package,public_key,engine,engine_command=None,offline=False):
                 else: shutil.copy2(saved,target,follow_symlinks=False)
         if live:
             subprocess.run(['systemctl','daemon-reload'],check=False)
-            if stopped: subprocess.run(['systemctl','start','microduck-studio','duck-echo'],check=False)
+            if stopped: subprocess.run(['systemctl','start','microduck-studio','duck-echo','duck-voice'],check=False)
         raise
     finally:
         if gate_descriptor is not None:os.close(gate_descriptor)

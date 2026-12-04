@@ -342,7 +342,7 @@ DATE=$(date +%Y%m%d)
 case "${IMAGE_TAG:-}" in
     ''|*[!0-9a-z]*) [ -z "${IMAGE_TAG:-}" ] || fail "IMAGE_TAG 只能是数字和小写字母：$IMAGE_TAG" "比如 20261021b。" ;;
 esac
-XZ_NAME=microduck-replica-${IMAGE_TAG:-$DATE}.img.xz
+XZ_NAME=microduck-wuxianguanghe-${IMAGE_TAG:-$DATE}.img.xz  # 本仓项目命名（无限光河）
 xz -T0 -6 -c "$WORK_IMG" > "$OUT/$XZ_NAME" || fail "xz 压缩失败" "检查 OUT_DIR 空间。"
 (
     cd "$OUT"

@@ -41,12 +41,17 @@ class Packages(unittest.TestCase):
                      'software/studio/deps/anyio/__init__.py','software/studio/deploy/microduck-helper',
                      'software/duck-echo/duck_echo.py','software/duck-echo/voice_commands.py',
                      'software/duck-echo/rnnoise_filter.py','software/duck-echo/rnnoise_stream.c',
-                     'software/duck-echo/build_rnnoise.py','software/duck-echo/microphone_inputs.py'):
+                     'software/duck-echo/build_rnnoise.py','software/duck-echo/microphone_inputs.py',
+                     'software/duck-voice/duck_voice.py','software/duck-voice/voice_tools.py',
+                     'software/duck-voice/voice_client.py','software/duck-voice/voice_avoid.py',
+                     'software/duck-voice/duck-voice.service'):
             self.assertIsNotNone(runtime_path(name),name)
         for name in ('software/studio/state/password.json','software/studio/tests/test_http.py',
                      'software/studio/dev/fake_robotd.py','software/studio/deps/__pycache__/key.pyc',
                      'software/duck-echo/test_duck_echo.py','software/duck-echo/install_speech.py',
                      'software/duck-echo/unknown.c','software/duck-echo/librnnoise.so',
+                     'software/duck-voice/test_duck_voice.py','software/duck-voice/mock_realtime.py',
+                     'software/duck-voice/README.md',
                      'software/studio/web/private.key'):
             self.assertIsNone(runtime_path(name),name)
         for version in ('2026.10.27','2026.10.27-rc.1','2026.10.27+1'): self.assertTrue(valid_version(version))
