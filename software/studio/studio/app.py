@@ -518,6 +518,7 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
             # Do not log exception details: network libraries may include request credentials.
             return response({'ok':False,'code':'internal','error':'AI 请求未完成，请稍后重试'},500)
 
+    # 端到端语音配置 CRUD（save/select/delete）。守卫与 api_ai 一致：须网页密码＋登录会话＋POST 校验 Origin/CSRF。
     async def api_voice_realtime(request):
         def response(data, status=200):
             return JSONResponse(data, status_code=status, headers={'Cache-Control':'no-store'})

@@ -90,6 +90,14 @@ class VoiceRealtimeTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(VoiceError):
                 self.save(model='m', **bad)
 
+    def test_generic_realtime_provider_free_url(self):
+        # 通用兼容类型：地址自由填、不预填千问；缺地址则 missing 含 base_url。
+        item = self.save(provider='openai_realtime_compatible', base_url='wss://my.example/realtime', model='m')
+        self.assertEqual(item['provider'], 'openai_realtime_compatible')
+        self.assertEqual(item['base_url'], 'wss://my.example/realtime')
+        blank = self.save(provider='openai_realtime_compatible', base_url='', model='m')
+        self.assertIn('base_url', blank['missing'])
+
     def test_private_stale_revision_refused(self):
         item = self.save(model='m', api_key='k')
         with self.assertRaises(VoiceError):

@@ -1,4 +1,4 @@
-"""duck-voice：端到端实时语音桥（千问 Qwen-Omni-Realtime）。
+"""duck-voice：端到端实时语音桥（千问 Qwen-Omni-Realtime / 任意 OpenAI Realtime 兼容服务）。
 
 音频进/出经 ALSA（HAT aic3104，复用 duck-echo AlsaAudio）。云端 Realtime WSS 原生
 完成听+想+说（板侧不拼 ASR/TTS）。运动工具经 robotd 执行；运动反馈用固定预录短语、
@@ -13,23 +13,31 @@ import math
 import time
 
 # ---- 响应分流：运动工具 vs 对话 ----
+# 这些工具会驱动鸭子运动/电源，反馈必须用确定短语，不能让模型自由发挥。
+# duck_camera/duck_sound/duck_head 等非运动工具不在此列，走模型音频。
 MOTION_TOOLS = frozenset({
     'duck_move', 'duck_step', 'duck_spin', 'duck_stand', 'duck_sit',
     'duck_start_walk', 'duck_stop', 'duck_skill', 'duck_relax', 'duck_shutdown',
 })
+# 步进方向→短语（duck_step 的 direction 参数）。
 STEP_PHRASE = {'forward': '前进了', 'backward': '后退了', 'left': '左移了',
                'right': '右移了', 'turn_left': '转向了', 'turn_right': '转向了'}
+# 其余运动工具→固定短语。
 TOOL_PHRASE = {'duck_stand': '站好了', 'duck_sit': '坐下了', 'duck_start_walk': '开始走了',
                'duck_stop': '停下了', 'duck_spin': '转好了', 'duck_skill': '做好了',
                'duck_relax': '已卸力', 'duck_shutdown': '即将关机'}
 
 
 def is_motion_tool(name):
+    """是否运动/电源类工具（决定走固定短语还是模型音频）。"""
     return name in MOTION_TOOLS
 
 
 def fixed_phrase_for(name, args):
-    """运动工具→固定确认短语；非运动工具返回 None（走模型音频）。"""
+    """运动工具→固定确认短语；非运动工具返回 None（走模型音频）。
+
+    duck_move 按主导轴判方向：转向优先，其次前后/左右；全零兜底「动好了」。
+    """
     if not is_motion_tool(name):
         return None
     args = args or {}
@@ -48,8 +56,10 @@ def fixed_phrase_for(name, args):
 
 
 def route_response(tool_calls, fixed_phrase_enabled=True):
-    """决定本轮反馈：有运动工具且开关开→固定短语（抑制模型音频）；否则模型音频。
+    """决定本轮反馈模式。
 
+    有运动工具且开关开 → fixed（播固定短语、抑制模型音频）；否则 model（模型自由回复）。
+    千问命中工具时本就不出音频，执行完回结果；fixed 模式下不再触发模型音频生成。
     返回 {'mode': 'fixed'|'model', 'phrase': str|None, 'motion': bool}。
     """
     motion = [c for c in (tool_calls or []) if is_motion_tool(c.get('name'))]
@@ -61,11 +71,15 @@ def route_response(tool_calls, fixed_phrase_enabled=True):
 
 # ---- 手柄活跃仲裁（按活跃而非连接） ----
 def pad_active(buttons, axes, activity_at, now, window, stick_active=0.15):
-    """有键按住、摇杆超死区、或最近 window 秒内动过 → 活跃（语音运动让位）。"""
+    """手柄是否「正在操作」。活跃时语音运动让位，但对话照常。
+
+    判据（与 studio/pad.py TapState 一致）：有键按住、摇杆超死区、或最近 window 秒内动过。
+    连着但 idle（键空、摇杆回中、activity_at 很旧）→ 不活跃 → 语音优先。
+    """
     if any((buttons or {}).values()):
         return True
     a = axes or {}
-    for x, y in (('lx', 'ly'), ('rx', 'ry')):
+    for x, y in (('lx', 'ly'), ('rx', 'ry')):  # 左/右摇杆
         if math.hypot(a.get(x, 0.0), a.get(y, 0.0)) > stick_active:
             return True
     if activity_at is not None and (now - activity_at) < window:
@@ -73,15 +87,20 @@ def pad_active(buttons, axes, activity_at, now, window, stick_active=0.15):
     return False
 
 
-# ---- WSS 协议消息构造 ----
+# ---- WSS 协议消息构造（OpenAI Realtime 兼容） ----
 def realtime_url(base_url, model):
+    """把 model 拼成查询参数（base_url 本身不含查询串）。"""
     base = (base_url or '').rstrip('/')
     sep = '&' if '?' in base else '?'
     return f'{base}{sep}model={model}' if model else base
 
 
 def session_update(config, tools):
-    """session.update：modalities/voice/instructions/tools/turn_detection。"""
+    """构造 session.update：modalities/voice/instructions/tools/turn_detection。
+
+    vad=服务端断句（连续对话，默认）；manual=turn_detection 置 null（客户端按键提交）。
+    instructions 即系统 Prompt（含危险操作确认规则）；tools 即受控机器人工具。
+    """
     mode = config.get('mode', 'vad')
     session = {
         'modalities': ['text', 'audio'],
@@ -94,17 +113,24 @@ def session_update(config, tools):
 
 
 def audio_append(pcm_b64):
+    """上行音频帧（PCM16/16kHz 单声道，base64）。"""
     return {'type': 'input_audio_buffer.append', 'audio': pcm_b64}
 
 
 def tool_result_item(call_id, output):
-    """工具结果回模型上下文（不触发模型音频由调用方控制 response.create）。"""
+    """工具结果回模型上下文（conversation.item.create）。
+
+    是否触发模型音频由调用方控制 response.create：fixed 模式不发音频生成。
+    """
     return {'type': 'conversation.item.create', 'item': {
         'type': 'function_call_output', 'call_id': call_id, 'output': json.dumps(output, ensure_ascii=False)}}
 
 
 def load_config(path):
-    """读 Studio voice-realtime.json，取 current_id 连接（含密钥，仅服务内部用）。"""
+    """读 Studio voice-realtime.json，取 current_id 连接（含密钥，仅服务内部用）。
+
+    未选当前连接返回 None（服务据此提示先去 Studio 配置）。
+    """
     with open(path, encoding='utf-8') as f:
         state = json.load(f)
     ident = state.get('current_id')
@@ -117,6 +143,7 @@ class RealtimeSession:
     """WSS 会话骨架：连接→session.update→送音频→收事件→工具调用。
 
     真实 websockets 连接与音频泵在集成时接入（需 API Key 与硬件）；此处固化协议时序。
+    鉴权走握手头 Authorization: Bearer <Key>。
     """
     def __init__(self, config, tools, on_tool, on_audio, on_event=None):
         self.config, self.tools = config, tools
@@ -125,7 +152,10 @@ class RealtimeSession:
         self.headers = {'Authorization': f"Bearer {config.get('api_key', '')}"}
 
     def handle_event(self, ev):
-        """分发服务端事件；返回需客户端动作的描述（供测试与集成）。"""
+        """分发服务端事件；返回需客户端动作的描述（供测试与集成）。
+
+        function_call_arguments.done → 执行工具；audio.delta → 播放；error → 报错。
+        """
         t = ev.get('type')
         if t == 'response.function_call_arguments.done':
             return {'action': 'execute_tool', 'call_id': ev.get('call_id'),

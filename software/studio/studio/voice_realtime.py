@@ -1,9 +1,14 @@
-"""Private, atomic end-to-end voice configuration. No credentials enter snapshots.
+"""端到端语音的私有、原子化配置。凭据绝不进入快照/日志。
 
-Mirrors ai_connections.Connections (atomic write, key redaction, revision/stale
-checks) but for the realtime speech-to-speech bridge (duck-voice). The base_url
-is a WSS endpoint without query; the model id is a separate field and the service
-appends ``?model=`` when connecting.
+结构镜像 ai_connections.Connections（原子写、密钥脱敏、revision/stale 校验），
+但面向实时语音桥 duck-voice。base_url 是不带查询串的 WSS 端点；model 单独成字段，
+服务连接时再拼 ``?model=``。
+
+provider 选「协议方言」，与 LLM 配置一个套路：
+  - qwen_omni_realtime：千问，预填 QWEN_WSS（特定服务商，类比 doubao_ark）；
+  - openai_realtime_compatible：任意 OpenAI Realtime 协议服务，地址/Key/模型全自由
+    （类比 openai_compatible；千问/ OpenAI gpt-4o-realtime / 自托管都走这个协议）；
+  - doubao_seeduplex：豆包，走火山 RTC（客户端不同，备选）。
 """
 import copy
 import ipaddress
@@ -15,12 +20,16 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
+# 千问北京公共端点（新型号需业务空间专属域名，用户在 base_url 自填）。
 QWEN_WSS = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime'
-PROVIDERS = ('qwen_omni_realtime', 'doubao_seeduplex')
-MODES = ('vad', 'manual')
+# 协议方言枚举：特定预填（千问）＋通用兼容＋豆包 RTC。
+PROVIDERS = ('qwen_omni_realtime', 'openai_realtime_compatible', 'doubao_seeduplex')
+MODES = ('vad', 'manual')  # vad=服务端断句连续对话；manual=客户端按键提交
+# 一条连接的全部可配字段（id/revision 为内部字段，另计）。
 FIELDS = {'name', 'provider', 'base_url', 'model', 'auth_mode', 'api_key',
           'system_prompt', 'voice', 'mode', 'wake_enabled', 'wake_word',
           'wake_sensitivity', 'idle_close_s', 'pad_active_window_s', 'fixed_phrase'}
+# 新建连接的默认值：默认千问预填、VAD 连续、本地唤醒开、运动固定短语开。
 DEFAULTS = {'provider': 'qwen_omni_realtime', 'auth_mode': 'bearer', 'mode': 'vad',
             'voice': 'Tina', 'system_prompt': '', 'wake_enabled': True, 'wake_word': '鸭鸭',
             'wake_sensitivity': 0.6, 'idle_close_s': 30, 'pad_active_window_s': 1.0,
@@ -28,12 +37,14 @@ DEFAULTS = {'provider': 'qwen_omni_realtime', 'auth_mode': 'bearer', 'mode': 'va
 
 
 class VoiceError(ValueError):
+    """带 code/status 的业务错误，供 API 层转成对应 HTTP 响应。"""
     def __init__(self, code, message, status=400):
         super().__init__(message)
         self.code, self.status = code, status
 
 
 def local_host(host):
+    """判断是否本机/私网主机——只有这类才允许明文 ws://（其余必须 wss://）。"""
     if host == 'localhost' or host.endswith('.localhost') or host.endswith('.local'):
         return True
     try:
@@ -44,13 +55,17 @@ def local_host(host):
 
 
 def wss_url(value):
+    """校验 WSS 端点：须 wss://（本地可 ws://），禁账号/查询/片段/控制字符。
+
+    查询串禁止是因为 model 单独成字段、由服务拼接，避免地址里夹带参数。
+    """
     if not isinstance(value, str) or len(value) > 500 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value):
         raise VoiceError('validation', 'WSS 地址格式不正确')
     if not value:
         return ''
     try:
         u = urlsplit(value)
-        _ = u.port
+        _ = u.port  # 触发端口合法性校验
         if (u.scheme not in ('ws', 'wss') or not u.hostname or u.username is not None
                 or u.password is not None or '?' in value or '#' in value or '\\' in value
                 or (u.scheme == 'ws' and not local_host(u.hostname))):
@@ -61,12 +76,14 @@ def wss_url(value):
 
 
 def text(value, limit, field):
+    """字符串字段校验：类型/长度/控制字符，去首尾空白。"""
     if not isinstance(value, str) or len(value) > limit or any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise VoiceError('validation', f'{field} 格式或长度不正确')
     return value.strip()
 
 
 def number(value, lo, hi, field):
+    """数值字段校验：拒布尔（bool 是 int 子类），限区间。"""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not (lo <= value <= hi):
         raise VoiceError('validation', f'{field} 须在 {lo}~{hi} 之间')
     return float(value)
@@ -79,17 +96,20 @@ def boolean(value, field):
 
 
 class VoiceRealtime:
+    """语音连接存储：多连接＋current_id，原子写、密钥脱敏、revision 绑定。"""
     def __init__(self, state_dir):
+        # 私有配置文件，0600；state_dir 未配置时延迟报错（不拖垮整个网页）。
         self.path = Path(state_dir) / 'voice-realtime.json' if state_dir else None
         self._lock = threading.RLock()
 
     def _read(self):
+        """读取并严格校验私有状态；任何损坏都保留原文件、报 503，不静默重置。"""
         if self.path is None:
             raise VoiceError('state', '语音设置存储目录尚未配置', 503)
         try:
             if not self.path.exists():
                 return {'version': 1, 'generation': 0, 'current_id': None, 'connections': []}
-            if self.path.stat().st_size > 100000:
+            if self.path.stat().st_size > 100000:  # 防异常大文件
                 raise ValueError()
             state = json.loads(self.path.read_text(encoding='utf-8'))
             if (not isinstance(state, dict) or set(state) != {'version', 'generation', 'current_id', 'connections'}
@@ -113,6 +133,7 @@ class VoiceRealtime:
             raise VoiceError('state', '语音配置无法读取，原文件已保留；请检查私有配置文件', 503) from None
 
     def _write(self, state):
+        """原子写：临时文件 0600 → fsync → os.replace，避免半截文件；失败清理临时文件。"""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = None
         try:
@@ -134,12 +155,14 @@ class VoiceRealtime:
                     pass
 
     def _fields(self, value):
+        """校验并归一化一条连接的全部字段；未知字段拒绝（schema 严格）。"""
         if not isinstance(value, dict) or set(value) - (FIELDS | {'id', 'clear_key'}):
             raise VoiceError('validation', '语音连接字段不正确')
         provider = value.get('provider', DEFAULTS['provider'])
         mode = value.get('auth_mode', DEFAULTS['auth_mode'])
         if provider not in PROVIDERS or mode not in ('bearer', 'none'):
             raise VoiceError('validation', '提供商或认证方式不正确')
+        # 千问预填公共端点；通用兼容/豆包由用户自填地址。
         url = wss_url(value.get('base_url', QWEN_WSS if provider == 'qwen_omni_realtime' else ''))
         if provider == 'qwen_omni_realtime' and not url:
             url = QWEN_WSS
@@ -162,6 +185,7 @@ class VoiceRealtime:
 
     @staticmethod
     def redact(value, state):
+        """把任何字符串里出现的密钥替换成 [已隐藏]，递归处理 list/dict。"""
         if isinstance(value, str):
             for item in state['connections']:
                 if item['api_key']:
@@ -174,6 +198,7 @@ class VoiceRealtime:
         return value
 
     def _public(self, item, state):
+        """对外视图：去掉 api_key 明文，只留 key_configured；算 missing/ready；文本脱敏。"""
         result = {k: v for k, v in item.items() if k != 'api_key'}
         result['key_configured'] = bool(item['api_key'])
         result['missing'] = [k for k in ('name', 'base_url', 'model') if not item[k]]
@@ -190,6 +215,7 @@ class VoiceRealtime:
             return {'connections': [self._public(i, state) for i in state['connections']], 'current_id': state['current_id']}
 
     def save(self, values):
+        """新建/更新一条连接。空密钥且同提供商同地址时沿用旧密钥（避免改个别名就丢 Key）。"""
         fields = self._fields(values)
         with self._lock:
             state = self._read()
@@ -199,6 +225,7 @@ class VoiceRealtime:
                 raise VoiceError('missing', '连接不存在', 404)
             if old is None and len(state['connections']) >= 10:
                 raise VoiceError('limit', '最多保存 10 个连接')
+            # 留空密钥＝保持原 Key（仅限同提供商+同地址+bearer）；换地址则需重填。
             if (old and not fields['api_key'] and not values.get('clear_key')
                     and fields['provider'] == old['provider'] and fields['base_url'] == old['base_url']
                     and fields['auth_mode'] == 'bearer'):
@@ -229,6 +256,7 @@ class VoiceRealtime:
             self._write(state)
 
     def select(self, ident):
+        """设为当前连接；未补齐（not ready）的连接不允许选中。"""
         with self._lock:
             if ident is not None:
                 state = self._read()
@@ -241,7 +269,10 @@ class VoiceRealtime:
         self._mutate(ident, True)
 
     def private(self, ident, revision):
-        """For the duck-voice service only; never serialize this return value to a response/log."""
+        """仅供 duck-voice 服务取含密钥的完整配置；返回值绝不序列化进响应/日志。
+
+        revision 绑定：配置已变则报 stale，避免服务用旧配置。
+        """
         with self._lock:
             state = self._read()
             item = next((i for i in state['connections'] if i['id'] == ident), None)

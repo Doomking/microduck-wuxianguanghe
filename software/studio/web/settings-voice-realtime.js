@@ -3,13 +3,15 @@ const CSS = `.vr-settings{padding:18px 20px;min-width:0}.vr-settings h2{margin:0
 if (!document.getElementById('vr-settings-css')) {
   const style = document.createElement('style'); style.id = 'vr-settings-css'; style.textContent = CSS; document.head.appendChild(style);
 }
-const PROVIDERS = [['qwen_omni_realtime', '千问 Qwen-Omni-Realtime'], ['doubao_seeduplex', '豆包 Seeduplex（备选）']];
+// provider 选协议方言：千问预填 / 通用 Realtime 兼容（地址Key模型自由）/ 豆包 RTC。
+const PROVIDERS = [['qwen_omni_realtime', '千问 Qwen-Omni-Realtime'], ['openai_realtime_compatible', '通用 Realtime 兼容（任意服务）'], ['doubao_seeduplex', '豆包 Seeduplex（备选）']];
 const QWEN_WSS = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime';
 const blank = () => ({ name: '', provider: 'qwen_omni_realtime', base_url: QWEN_WSS, model: '', auth_mode: 'bearer',
   api_key: '', system_prompt: '', voice: 'Tina', mode: 'vad', wake_enabled: true, wake_word: '鸭鸭',
   wake_sensitivity: 0.6, idle_close_s: 30, pad_active_window_s: 1.0, fixed_phrase: true });
 const draftFrom = c => c ? { ...blank(), ...c, api_key: '' } : blank();
 
+// 端到端语音配置节：CRUD 走 /api/voice-realtime；密钥留空＝保持原值；保存不联系提供商。
 export function VoiceRealtimeSettings({ api }) {
   const [data, setData] = useState(null), [form, setForm] = useState(blank());
   const [selected, setSelected] = useState(''), [busy, setBusy] = useState(false);
