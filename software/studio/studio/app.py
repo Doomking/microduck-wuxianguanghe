@@ -55,6 +55,7 @@ from .pad import Refused as PadRefused, robot_view  # 手柄页
 from .pad_diaglog import recent_files as pad_diag_files
 from .ai_connections import AiError
 from .ai_service import AiService
+from .voice_realtime import VoiceRealtime, VoiceError
 from .audio_interaction import MICROPHONE_SOURCES, microphone_request
 from .microphone_settings import MicrophoneSettings
 from .maintenance import make_handler
@@ -196,6 +197,7 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
               sensor_auto=None, ca_cert=None):
     guard = OriginGuard(names=names)
     ai = AiService(state_dir, robotd, pad, getattr(sensors, "camera_signaling_port", 8443))
+    voice_rt = VoiceRealtime(state_dir or getattr(auth, 'dir', None))
     microphone_settings = MicrophoneSettings(state_dir or getattr(auth, 'dir', None))
     voice_operation_lock = asyncio.Lock()
     updates = updates or Updates()
@@ -515,6 +517,50 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
         except Exception:
             # Do not log exception details: network libraries may include request credentials.
             return response({'ok':False,'code':'internal','error':'AI 请求未完成，请稍后重试'},500)
+
+    async def api_voice_realtime(request):
+        def response(data, status=200):
+            return JSONResponse(data, status_code=status, headers={'Cache-Control':'no-store'})
+        _, sess = session_of(request)
+        local_dev = dev_autologin and request.client and request.client.host == '127.0.0.1'
+        if not auth.has_password() and not local_dev:
+            return response({'ok':False,'code':'password_required','error':'请先在设置中配置网页密码，再使用端到端语音'},403)
+        if not sess:
+            return response({'ok':False,'code':'unauthorized','error':'请先登录'},401)
+        if request.method == 'POST' and (not origin_ok(request) or request.headers.get('x-csrf') != sess['csrf']):
+            return response({'ok':False,'code':'csrf','error':'请求来源或登录令牌不正确'},403)
+        try:
+            if request.method == 'GET':
+                result = await asyncio.to_thread(voice_rt.view)
+            else:
+                raw = bytearray()
+                async for chunk in request.stream():
+                    raw.extend(chunk)
+                    if len(raw) > 65536:
+                        raise VoiceError('oversize','语音请求过大',413)
+                try:
+                    body = json.loads(raw)
+                except (ValueError,RecursionError):
+                    raise VoiceError('validation','请求不是有效 JSON') from None
+                if not isinstance(body, dict):
+                    raise VoiceError('validation','请求须为 JSON 对象')
+                op = body.get('op')
+                if op == 'save' and set(body) == {'op','connection'}:
+                    item = await asyncio.to_thread(voice_rt.save, body['connection'])
+                    result = {**await asyncio.to_thread(voice_rt.view), 'saved_id': item['id']}
+                elif op in ('select','delete') and set(body) == {'op','id'}:
+                    ident = body['id']
+                    if (ident is not None and (not isinstance(ident,str) or len(ident) != 24)) or (ident is None and op != 'select'):
+                        raise VoiceError('validation','连接 ID 不正确')
+                    await asyncio.to_thread(getattr(voice_rt, op), ident)
+                    result = await asyncio.to_thread(voice_rt.view)
+                else:
+                    raise VoiceError('validation','语音操作或参数不正确')
+            return response({'ok':True,**result})
+        except VoiceError as error:
+            return response({'ok':False,'code':error.code,'error':str(error)},error.status)
+        except Exception:
+            return response({'ok':False,'code':'internal','error':'语音设置请求未完成，请稍后重试'},500)
 
     async def healthz(request):
         return JSONResponse({"ok": True, "version": VERSION,"suite_version":SUITE_VERSION,"runtime_root":str(RUNTIME_ROOT)})
@@ -2043,6 +2089,7 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
         Route("/healthz", healthz),
         Route("/api/session", api_session),
         Route("/api/ai", api_ai, methods=["GET", "POST"]),
+        Route("/api/voice-realtime", api_voice_realtime, methods=["GET", "POST"]),
         Route("/api/microphone", api_microphone, methods=["GET", "POST"]),
         Route("/api/voice-bluetooth", api_voice_bluetooth, methods=["GET", "POST"]),
         Route("/api/voice-components", api_voice_components, methods=["POST"]),

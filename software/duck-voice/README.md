@@ -1,0 +1,33 @@
+# duck-voice · 端到端实时语音桥
+
+原生端到端语音（千问 Qwen-Omni-Realtime，音频进音频出，板侧不拼 ASR/TTS）＋语音控制全生命周期＋图像识别。
+设计与决策见 [`docs/端到端语音方案.md`](../../docs/端到端语音方案.md)。
+
+## 现状（阶段 1 骨架）
+
+- `duck_voice.py`：**纯逻辑已实现并单测**（`test_duck_voice.py`，14 项）——
+  响应分流（运动→固定短语/对话→模型音频）、固定短语映射、手柄活跃仲裁、WSS 协议消息构造、配置读取、事件分发。
+- `RealtimeSession`/`VoiceDaemon`：协议时序与编排骨架；**音频/robotd/唤醒/云端为集成点**（需 API Key 与硬件）。
+- `duck-voice.service`：systemd 单元（集成后启用）。
+
+## 集成点（阶段 2/3）
+
+| 点 | 复用 | 说明 |
+|---|---|---|
+| 音频采集/播放 | `duck-echo AlsaAudio` | HAT aic3104；输入 16kHz、输出 24kHz 重采样 |
+| 工具执行 | `studio/ai_tools.py` | 受控 schema＋守卫；活跃手柄仲裁（`pad_active`） |
+| 唤醒词 | Vosk small-cn | 本地唤醒门，听到才上云 |
+| 视觉 | mediad 抽帧 | `conversation.item.create`（input_image） |
+| 固定短语 | 预录 WAV | 复用 duck-echo 播放通路；非运行时 TTS |
+| 避障 | ToF＋NPU | 本地反射，优先级最高（阶段 3） |
+
+## 配置
+
+Studio「设置 → 端到端语音」填 API 地址/Key/模型/系统 Prompt/音色/模式/唤醒词；
+存 `/var/lib/microduck-studio/voice-realtime.json`（0600，密钥不进镜像）。服务读 `current_id` 连接。
+
+## 测试
+
+```sh
+cd software/duck-voice && python3 -m unittest test_duck_voice -v
+```

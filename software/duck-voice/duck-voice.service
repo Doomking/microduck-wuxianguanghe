@@ -1,0 +1,27 @@
+[Unit]
+Description=Microduck end-to-end realtime voice bridge (Qwen Omni-Realtime)
+After=sound.target microduck-studio.service aic3104-init.service
+Wants=microduck-studio.service
+
+[Service]
+Type=simple
+User=radxa
+SupplementaryGroups=audio input robot
+Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+ExecStart=/usr/bin/python3 /opt/microduck/software/current/duck-voice/duck_voice.py daemon --config /var/lib/microduck-studio/voice-realtime.json
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+KillMode=control-group
+Nice=10
+MemoryMax=640M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

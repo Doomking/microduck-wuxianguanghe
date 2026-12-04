@@ -200,6 +200,11 @@
    "path": "docs/HD1910-20261011-kissqy-walk上机实测.md",
    "topic": "kissqy 旧流程实测",
    "status": "archive"
+  },
+  {
+   "path": "端到端语音方案.md",
+   "topic": "端到端语音/视觉/避障/全生命周期控制设计与镜像构建",
+   "status": "current"
   }
  ]
 }

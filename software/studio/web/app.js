@@ -15,6 +15,7 @@ import { BatteryCell } from './battery.js';
 import { BatterySettings } from './settings-battery.js';
 import { MicrophonePage } from './microphone.js';
 import { AiSettings } from './settings-ai.js';
+import { VoiceRealtimeSettings } from './settings-voice-realtime.js';
 import { UpdateNotice, UpdateSettings } from './settings-updates.js';
 import { AccessGuide, AiSshEntry } from './settings-access.js';
 import { TuneSection, ModelSettings } from './tune.js';
@@ -833,6 +834,7 @@ function Settings({ st, tune }) {
     <${AiSshEntry} />
     <${UpdateSettings} api=${api} csrf=${csrf} />
     <${AiSettings} api=${api} />
+    <${VoiceRealtimeSettings} api=${api} />
     <a class="board microphone-settings-link" href="#/microphone">麦克风：输入选择、语音蓝牙与复读自测 →</a>
     <div class="board" style="padding:16px 20px;display:flex;flex-wrap:wrap;gap:12px;align-items:center">
       <span style="font-size:15px;font-weight:600;flex:1">日志和诊断</span>
