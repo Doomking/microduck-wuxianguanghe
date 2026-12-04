@@ -11,7 +11,7 @@
 | 校准 / 标定 / 零位 / IMU 方向 | 同上 阶段 2 |
 | 站 / 走 / 手柄 / 急停 / 验收 | 同上 阶段 3 |
 | 训动作 / 训练 / 导出模型 | `software/training/README.md` · `software/training-studio/README.md` |
-| 舵机调试 / 体检 / 改 ID / 寄存器 | `tools/servo-web/README.md` · `tools/servo-web/远程排查交接.md` |
+| 舵机调试 / 校准（单颗/调试台） / 体检 / 改 ID / 寄存器 | `tools/servo-web/README.md` · `tools/servo-web/远程排查交接.md` |
 | 同步上游 / 发布镜像 / 换群码 | `docs/playbooks/维护与发布.md` |
 | 报错 / 异常 / 怪现象 | `docs/troubleshooting.md` → 指向源文档 |
 

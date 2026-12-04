@@ -6,7 +6,7 @@
 
 **第 2 步：安装烧录软件**
 
-- 从 [https://imager.armbian.com/](https://imager.armbian.com/) 下载 **Armbian Imager macOS 版**，装进「应用程序」。
+- 从 [https://etcher.balena.io/](https://etcher.balena.io/) 下载 **balenaEtcher macOS 版**，装进「应用程序」。
 
 **第 3 步：SD卡 连接到 Mac**
 
@@ -14,7 +14,8 @@
 
 **第 4 步：烧录**
 
-- 打开 Armbian Imager → **Use custom image** → 选「下载」里的 `.img.xz`（不解压）→ 选 SD 卡（核对容量）→ **Flash**。
+- 打开 balenaEtcher → **Flash from file** → 选「下载」里的 `.img.xz`（不解压）→ **Select target** 选 SD 卡（核对容量）→ **Flash**。
+- balenaEtcher 写完会自动**回读校验（Validating）**，等它跑完、显示成功再拔卡。
 - 弹「需要格式化」点取消。
 
 **第 5 步：装卡上电**
