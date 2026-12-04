@@ -1,26 +1,17 @@
-# 构建＋发布出厂镜像（microduck-wuxianguanghe-日期.img.xz）。
-# 触发：打 tag microduck-wuxianguanghe-image-* 或手动 workflow_dispatch；普通 push 不触发。
-#
-# 前提（手动触发时填下载地址，或预先放到仓库 Release 资产）：
-#   base_url      底图 .img.xz（社区 R1 经 tools/radxa 转换，或 factory-1104-source.xz）
-#   payload_url   payload.tgz（从调好的鸭子 capture-payload.sh 拉）
-#   software_url  签名软件包 .software-update.tar（build-software.yml 产物）
-#   engine_url    updaterd 引擎二进制（AArch64）
-#   voice_url     语音资源打包（Vosk 模型＋ARM64 依赖）
-# 公钥从 secret MINISIGN_PUBLIC_KEY 注入，bake 进镜像信任库（你的镜像认你签的包）。
-name: Build factory image
+# 构建＋发布 fork 出厂镜像（microduck-wuxianguanghe-<版本>.img.xz），refresh1104 fork 路线（免真鸭子 payload）。
+# 触发：打 tag microduck-wuxianguanghe-image-<软件版本>（如 ...-image-2026.12.5）或手动。普通 push 不触发。
+# 底图/prepare 从上游 Release 下载；软件包从本仓 fork Release（microduck-software-v<版本>）下载。
+# 公钥从 secret MINISIGN_PUBLIC_KEY 注入，bake 进镜像信任库。
+name: Build fork factory image
 
 on:
   push:
     tags: ['microduck-wuxianguanghe-image-*']
   workflow_dispatch:
     inputs:
-      base_url: {description: '底图 .img.xz 下载地址', required: true}
-      payload_url: {description: 'payload.tgz 下载地址', required: true}
-      software_url: {description: '签名软件包 .software-update.tar 下载地址', required: true}
-      engine_url: {description: 'updaterd 引擎二进制下载地址', required: true}
-      voice_url: {description: '语音资源打包下载地址', required: true}
-      image_tag: {description: '镜像标签（如 20261205，留空用日期）', required: false, default: ''}
+      version:
+        description: '软件版本（如 2026.12.5，须已有对应 fork 软件包 Release）'
+        required: true
 
 permissions:
   contents: write
@@ -39,39 +30,47 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-user-static minisign xz-utils zstd e2fsprogs util-linux iproute2 fdisk openssl
-      - name: Download inputs
+      - name: Resolve version
+        id: ver
         run: |
-          mkdir -p inputs voice
-          curl -fsSL "${{ inputs.base_url }}" -o inputs/base.img.xz
-          curl -fsSL "${{ inputs.payload_url }}" -o inputs/payload.tgz
-          curl -fsSL "${{ inputs.software_url }}" -o inputs/software.tar
-          curl -fsSL "${{ inputs.engine_url }}" -o inputs/updaterd
-          curl -fsSL "${{ inputs.voice_url }}" -o inputs/voice.tar
-          xz -d inputs/base.img.xz
-          tar -xf inputs/voice.tar -C voice
-      - name: Write public key from secret
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#microduck-wuxianguanghe-image-}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p inputs
+          # 底图＋prepare：上游公共资产
+          gh release download microduck-replica-image-20261104 -R fanhao375/microduck-replica -p factory-1104-source.xz -D inputs
+          gh release download microduck-software-v2026.11.20 -R fanhao375/microduck-replica -p prepare-stock-1104-online.pyz -p prepare-stock-1104-online.pyz.minisig -D inputs
+          # fork 签名软件包：本仓 Release
+          gh release download "microduck-software-v$VERSION" -R "$GITHUB_REPOSITORY" -p "$VERSION.software-update.tar" -D inputs
+      - name: Write fork public key from secret
         env:
           PUB: ${{ secrets.MINISIGN_PUBLIC_KEY }}
         run: |
           umask 077
-          printf '%s\n' "$PUB" > /tmp/sign.pub
-      - name: Build image
-        env:
-          SOFTWARE_UPDATE_PACKAGE: ${{ github.workspace }}/inputs/software.tar
-          SOFTWARE_UPDATE_PUBLIC_KEY: /tmp/sign.pub
-          SOFTWARE_UPDATE_ENGINE: ${{ github.workspace }}/inputs/updaterd
-          VOICE_RESOURCES_DIR: ${{ github.workspace }}/voice
-          SOFTWARE_UPDATE_ENGINE_COMMAND_JSON: '["qemu-aarch64","-L","/usr/aarch64-linux-gnu"]'
-          IMAGE_TAG: ${{ inputs.image_tag }}
-          STUDIO_VERSION: ${{ github.sha }}
-          IMAGE_VERSION: ${{ github.sha }}
+          printf '%s\n' "$PUB" > /tmp/fork.pub
+      - name: Build fork image
         run: |
-          sudo -E sh software/image/build-image.sh inputs/base.img inputs/payload.tgz software/studio out
+          sudo python3 -I software/image/refresh1104/build_fork.py \
+            --base inputs/factory-1104-source.xz \
+            --prepare inputs/prepare-stock-1104-online.pyz \
+            --package "inputs/${{ steps.ver.outputs.version }}.software-update.tar" \
+            --version "${{ steps.ver.outputs.version }}" \
+            --image-tag "${{ steps.ver.outputs.version }}" \
+            --fork-pub /tmp/fork.pub \
+            --out out --work work
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="microduck-wuxianguanghe-image-${{ inputs.image_tag || github.run_number }}"
-          gh release create "$TAG" out/microduck-wuxianguanghe-*.img.xz out/microduck-wuxianguanghe-*.sha256 \
-            --repo "$GITHUB_REPOSITORY" --title "镜像 $TAG" --notes "出厂镜像（无限光河）" \
+          TAG="microduck-wuxianguanghe-image-${{ steps.ver.outputs.version }}"
+          gh release create "$TAG" out/microduck-wuxianguanghe-*.img.xz out/microduck-wuxianguanghe-*.sha256 out/1104-build.json \
+            --repo "$GITHUB_REPOSITORY" --title "镜像 ${{ steps.ver.outputs.version }}（无限光河）" \
+            --notes "fork 出厂镜像，信任无限光河签名密钥" \
           || gh release upload "$TAG" out/microduck-wuxianguanghe-*.img.xz --repo "$GITHUB_REPOSITORY" --clobber
