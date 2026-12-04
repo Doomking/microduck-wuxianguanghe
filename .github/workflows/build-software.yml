@@ -1,0 +1,68 @@
+# 构建＋签名＋发布软件更新包。
+# 触发：打 tag microduck-software-v* 或手动 workflow_dispatch；普通 push 不触发（只跑 tests.yml）。
+# 需在仓库 Settings→Secrets 配置：MINISIGN_PRIVATE_KEY / MINISIGN_PUBLIC_KEY / MINISIGN_PASSWORD。
+name: Build signed software package
+
+on:
+  push:
+    tags: ['microduck-software-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'SemVer 版本（如 2026.12.5）'
+        required: true
+      changelog:
+        description: '更新说明'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y minisign zstd expect
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+            echo "changelog=${{ inputs.changelog }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#microduck-software-v}" >> "$GITHUB_OUTPUT"
+            echo "changelog=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Write signing keys from secrets
+        env:
+          PRIV: ${{ secrets.MINISIGN_PRIVATE_KEY }}
+          PUB: ${{ secrets.MINISIGN_PUBLIC_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$PRIV" > /tmp/sign.key
+          printf '%s\n' "$PUB" > /tmp/sign.pub
+      - name: Build signed package
+        env:
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          python3 software/updater/build_package.py --repo . --ref HEAD \
+            --version "${{ steps.ver.outputs.version }}" --output out \
+            --signing-key /tmp/sign.key --public-key /tmp/sign.pub \
+            --changelog "${{ steps.ver.outputs.changelog }}"
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="microduck-software-v${{ steps.ver.outputs.version }}"
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" \
+            --title "软件 ${{ steps.ver.outputs.version }}" \
+            --notes "${{ steps.ver.outputs.changelog }}" \
+          || gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber

@@ -2,6 +2,7 @@
 import argparse
 import ast
 import hashlib
+import os
 import io
 import json
 from pathlib import Path
@@ -60,6 +61,29 @@ def bounded_input(value, label):
     if path.is_symlink() or not path.is_file() or not 0<path.stat().st_size<=32*1024*1024:
         raise ValueError(label+' input must be a bounded regular file')
     return path.read_bytes()
+
+def _sign_file(minisign, signing_key, path):
+    """minisign 签名。私钥带密码时经 expect 喂 MINISIGN_PASSWORD（CI 从 secret 注入环境变量）。
+
+    密码只走环境变量（不进命令行/进程列表/脚本文件）；expect 脚本 0600 临时文件，用完即删。
+    无密码（MINISIGN_PASSWORD 未设）则直接 subprocess 签名。
+    """
+    sig = str(path)+'.minisig'
+    password = os.environ.get('MINISIGN_PASSWORD')
+    if password:
+        import tempfile
+        fd, script = tempfile.mkstemp(suffix='.exp'); os.close(fd); os.chmod(script, 0o600)
+        try:
+            with open(script, 'w', encoding='utf-8') as f:
+                f.write(f'spawn {minisign} -S -s {signing_key} -m {path} -x {sig}\n')
+                f.write('expect "assword"\nsend "$env(MINISIGN_PASSWORD)\r"\nexpect eof\n')
+            subprocess.run(['expect', script], check=True, capture_output=True, env=dict(os.environ))
+        finally:
+            os.unlink(script)
+    else:
+        subprocess.run([minisign, '-S', '-s', str(signing_key), '-m', str(path), '-x', sig],
+                       check=True, capture_output=True)
+
 
 def build(repo, ref, version, output, signing_key, public_key, minisign='minisign', changelog='', zstd='zstd', native_robotd=None, native_padd=None, native_mediad=None):
     if not valid_version(version): raise ValueError('version must be SemVer')
@@ -159,7 +183,7 @@ def build(repo, ref, version, output, signing_key, public_key, minisign='minisig
         sort_keys=True,indent=2)+'\n',encoding='utf-8')
     # Keys are explicit paths and are never included in archives or command output.
     for path in (manifest,artifact):
-        subprocess.run([minisign,'-S','-s',str(signing_key),'-m',str(path),'-x',str(path)+'.minisig'],check=True,capture_output=True)
+        _sign_file(minisign, signing_key, path)
         subprocess.run([minisign,'-V','-p',str(public_key),'-m',str(path),'-x',str(path)+'.minisig'],check=True,capture_output=True)
     outer=output/f'{version}.software-update.tar'
     with tarfile.open(outer,'w',format=tarfile.USTAR_FORMAT) as archive:

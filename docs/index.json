@@ -205,6 +205,11 @@
    "path": "端到端语音方案.md",
    "topic": "端到端语音/视觉/避障/全生命周期控制设计与镜像构建",
    "status": "current"
+  },
+  {
+   "path": "CI构建与签名.md",
+   "topic": "CI 自动构建/签名/发布与密钥 secret 设置",
+   "status": "current"
   }
  ]
 }
