@@ -180,8 +180,9 @@ class VoiceDaemon:
         config = load_config(self.config_path)
         if not config:
             raise SystemExit('未选择端到端语音连接（先在 Studio 设置里保存并设为当前）')
-        # 集成：唤醒门 → RealtimeSession → 音频泵 → 工具执行 → route_response 分流
-        raise NotImplementedError('集成阶段接入音频/robotd/唤醒/云端')
+        # 真实集成：唤醒门 → RealtimeSession → 音频泵 → 工具执行 → 响应分流（voice_runtime）。
+        from voice_runtime import run_daemon
+        run_daemon(self.config_path)
 
 
 def main():

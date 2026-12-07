@@ -9,7 +9,10 @@ const QWEN_WSS = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime';
 const blank = () => ({ name: '', provider: 'qwen_omni_realtime', base_url: QWEN_WSS, model: '', auth_mode: 'bearer',
   api_key: '', system_prompt: '', voice: 'Tina', mode: 'vad', wake_enabled: true, wake_word: '鸭鸭',
   wake_sensitivity: 0.6, idle_close_s: 30, pad_active_window_s: 1.0, fixed_phrase: true });
-const draftFrom = c => c ? { ...blank(), ...c, api_key: '' } : blank();
+// 只取合法配置字段；_public 附带的 key_configured/missing/ready 不能进表单（后端校验会拒）。
+const FIELD_KEYS = ['name','provider','base_url','model','auth_mode','system_prompt','voice','mode',
+  'wake_enabled','wake_word','wake_sensitivity','idle_close_s','pad_active_window_s','fixed_phrase'];
+const draftFrom = c => { const b = blank(); if (c) for (const k of FIELD_KEYS) if (c[k] !== undefined) b[k] = c[k]; b.api_key = ''; return b; };
 
 // 端到端语音配置节：CRUD 走 /api/voice-realtime；密钥留空＝保持原值；保存不联系提供商。
 export function VoiceRealtimeSettings({ api }) {
