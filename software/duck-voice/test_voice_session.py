@@ -46,7 +46,7 @@ class SessionSim(unittest.IsolatedAsyncioTestCase):
         upd = [e for e in self.mock.received if e['type'] == 'session.update'][0]
         self.assertEqual(upd['session']['voice'], 'Tina')
         self.assertEqual(upd['session']['instructions'], 'hi')
-        self.assertEqual(upd['session']['turn_detection'], {'type': 'server_vad'})
+        self.assertEqual(upd['session']['turn_detection'], {'type': 'server_vad', 'threshold': 0.0, 'silence_duration_ms': 600})
         await s.client.close()
 
     async def test_motion_tool_fixed_phrase_suppresses_model_audio(self):
@@ -63,6 +63,20 @@ class SessionSim(unittest.IsolatedAsyncioTestCase):
         await self.wait_type('conversation.item.create')
         self.assertIn('conversation.item.create', self.mock.types())  # 工具结果回了模型
         self.assertNotIn('response.create', self.mock.types())        # 没让模型发声
+        await s.client.close()
+
+    async def test_bad_tool_arguments_does_not_crash(self):
+        # 模型返回非法 JSON 参数 → 回错误结果让模型重试，不崩会话、不动电机。
+        s = self.make_session()
+        await s.setup()
+        ev = {'type': 'response.function_call_arguments.done', 'name': 'duck_move',
+              'call_id': 'c1', 'arguments': '{bad json'}
+        action = await s.handle_event(ev)
+        self.assertEqual(action['action'], 'model_response')
+        self.assertFalse(action['result']['accepted'])
+        self.assertNotIn('robot.move', self.robot.methods())
+        await self.wait_type('response.create')
+        self.assertIn('response.create', self.mock.types())
         await s.client.close()
 
     async def test_conversation_plays_model_audio(self):

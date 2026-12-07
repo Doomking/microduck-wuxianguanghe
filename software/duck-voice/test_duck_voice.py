@@ -58,7 +58,8 @@ class ProtocolTests(unittest.TestCase):
 
     def test_session_update_vad_and_manual(self):
         vad = dv.session_update({'mode': 'vad', 'voice': 'Tina', 'system_prompt': 'hi'}, [{'name': 'duck_stand'}])
-        self.assertEqual(vad['session']['turn_detection'], {'type': 'server_vad'})
+        # VAD 连续对话：服务端断句，threshold/静音时长见 session_update（真机验证可用）。
+        self.assertEqual(vad['session']['turn_detection'], {'type': 'server_vad', 'threshold': 0.0, 'silence_duration_ms': 600})
         self.assertEqual(vad['session']['modalities'], ['text', 'audio'])
         self.assertEqual(vad['session']['instructions'], 'hi')
         manual = dv.session_update({'mode': 'manual'}, [])

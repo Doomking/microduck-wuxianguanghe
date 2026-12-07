@@ -107,7 +107,9 @@ def session_update(config, tools):
         'voice': config.get('voice', 'Tina'),
         'instructions': config.get('system_prompt', ''),
         'tools': tools or [],
-        'turn_detection': {'type': 'server_vad'} if mode == 'vad' else None,
+        'audio': {'input': {'format': {'type': 'pcm', 'sample_rate': 16000}},
+                  'output': {'format': {'type': 'pcm', 'sample_rate': 24000}}},
+        'turn_detection': {'type': 'server_vad', 'threshold': 0.0, 'silence_duration_ms': 600} if mode == 'vad' else None,
     }
     return {'type': 'session.update', 'session': session}
 

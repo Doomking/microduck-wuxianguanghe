@@ -1,17 +1,25 @@
-"""受控工具执行器：活跃手柄仲裁＋模式/扭矩守卫＋robotd RPC＋卸力回读＋关机维护守卫。
+"""受控工具执行器：避障/手柄仲裁＋模式守卫＋上电全链路运动准备＋robotd RPC＋卸力回读＋关机维护守卫。
 
-duck-voice 是独立服务，直调 robotd（类比 duck-echo PostureCommands），不经 Studio pad.handle。
-robot 客户端接口：``async call(method, params) -> dict``（生产用 JSON-RPC，测试用假 robot）。
-站/坐编排骨架镜像 duck-echo/ai_tools；仿真验证仲裁/守卫/回读/维护等关键安全行为。
+duck-voice 独立服务直调 robotd（不经 Studio pad.handle）。运动准备镜像两处已验证逻辑：
+- 站姿/启策略：duck-echo voice_commands.PostureCommands（robot.init 从卸力站起→等回读→stop/enable 重试启策略）。
+- 走路准备：Studio ai_tools.prepare_group（stop+pose 清残留→站起→robot.setMode 切 walk→启策略）。
+robot 客户端接口：``async call(method, params) -> dict``（生产 JSON-RPC，测试假 robot）。
+红线：扭矩只认回读；避障最高优先；活跃手柄让位；更新/标定阻塞运动。
 """
 import asyncio
 import time
 
 from duck_voice import is_motion_tool, pad_active
 
-# 运动控制模式判据（与 ai_tools.guard 一致）。
 MOTION_MODE = 'motion'
 CONTROL_PHASE = 'control'
+
+# 启策略窗口/重试（照 PostureCommands）：robot.enable 只是收下请求，IMU 收敛后才真启动，
+# 站姿/反馈未稳时主程序连续拒（_POLICY_SETTLING 那些原因），值得过会儿再试。
+POLICY_START_S = 3.0
+POLICY_RETRY_S = 0.5
+_POLICY_SETTLING = ('不能进入保持', '确认实际 HOME', '实际 HOME', '关节实际位置', '舵机反馈',
+                    '反馈已过期', '直立姿态', '请回 HOME', '扶正', 'IMU')
 
 
 def torque_on(bus):
@@ -19,30 +27,68 @@ def torque_on(bus):
     return (bus or {}).get('native', {}).get('torque_state_confirmed') is True
 
 
-class ToolExecutor:
-    """把模型工具调用翻译成受守卫的 robotd 动作。
+def _policy_settling(reason):
+    """这个拒绝是不是「还在等姿态/反馈稳定」——值得重试；别的（没装策略/更新）立刻报。"""
+    return any(word in (reason or '') for word in _POLICY_SETTLING)
 
-    pad_state：可调用，返回 (buttons, axes, activity_at)；None 表示无手柄信息。
-    maintenance：可调用，返回阻塞原因（软件更新/标定中）或 None。
+
+def _policy_refusal(bus):
+    """主程序为什么没把策略开起来：busStatus 的 last_enable_refusal / home_start_guard.reason。"""
+    if not isinstance(bus, dict):
+        return None
+    why = bus.get('last_enable_refusal')
+    if isinstance(why, str) and why:
+        return why
+    guard = bus.get('home_start_guard')
+    if isinstance(guard, dict) and isinstance(guard.get('reason'), str) and guard['reason']:
+        return guard['reason']
+    return None
+
+
+class ToolExecutor:
+    """把模型工具调用翻译成受守卫的 robotd 动作（含上电全链路运动准备）。
+
+    pad_state：可调用→(buttons, axes, activity_at)；None 无手柄信息。
+    maintenance：可调用→阻塞原因（更新/标定中）或 None。
+    avoidance：可调用→避障决策；最高优先，否决一切运动源。
+    sleep：异步睡眠（注入便于测试）；clock：单调时钟。
     """
     def __init__(self, robot, pad_state=None, clock=time.monotonic, pad_window=1.0,
-                 maintenance=None, timeout=8.0, poll=0.1, avoidance=None):
+                 maintenance=None, timeout=8.0, poll=0.1, avoidance=None, sleep=asyncio.sleep):
         self.robot = robot
         self.pad_state = pad_state
-        self.avoidance = avoidance  # 可调用→避障决策；最高优先，否决一切运动源
+        self.avoidance = avoidance
         self.clock = clock
         self.pad_window = pad_window
         self.maintenance = maintenance
         self.timeout = timeout
         self.poll = poll
+        self.sleep = sleep
 
     async def _bus(self):
         return await self.robot.call('robot.busStatus', {})
 
+    async def _request(self, method, params=None):
+        """发请求并把「固件拒绝」翻成异常（照 PostureCommands.request）：accepted 非 True 即拒。"""
+        result = await self.robot.call(method, params or {})
+        if isinstance(result, dict) and result.get('accepted') is not True:
+            raise RuntimeError(str(result.get('reason') or method + ' was refused'))
+        return result
+
+    async def _state(self):
+        """读坐站策略＋母线，要求运动控制模式（照 PostureCommands.state）。"""
+        pol = await self.robot.call('robot.policies', {})
+        bus = await self._bus()
+        if not isinstance(pol.get('sitting'), bool):
+            raise RuntimeError('cannot read current sitting state')
+        if bus.get('mode') != MOTION_MODE or bus.get('phase') != CONTROL_PHASE:
+            raise RuntimeError('robot is not in motion control mode')
+        return pol, bus
+
     async def execute(self, name, args):
-        """执行一个工具调用，返回 {'accepted': bool, ...}。运动工具先过活跃仲裁与守卫。"""
+        """执行一个工具调用，返回 {'accepted': bool, ...}。运动工具先过避障/手柄/模式守卫。"""
         args = args or {}
-        # 非运动工具：声音/摄像头/头部，不做运动仲裁（卸力着也能叫）。
+        # 非运动工具：声音/摄像头，不做运动仲裁（卸力着也能叫）。
         if name == 'duck_sound':
             return await self.robot.call('robot.sound', {'tag': args.get('tag')})
         if name == 'duck_camera':
@@ -73,22 +119,189 @@ class ToolExecutor:
         if name == 'duck_shutdown':
             return await self._shutdown()
 
-        # 4) 扭矩守卫：运动须上力（站姿例外，可由 robot.init 拉起）。
-        if name != 'duck_stand' and not torque_on(bus):
-            return {'accepted': False, 'reason': '当前未使能或准备状态已改变，动作已取消'}
-
-        # 5) 工具→RPC 映射。
+        # 4) 停止：须站着、上着劲、回过中（照 PostureCommands.stop），不卸力。
         if name == 'duck_stop':
+            if not torque_on(bus):
+                return {'accepted': False, 'reason': '当前未使能或准备状态已改变，动作已取消'}
             return await self.robot.call('robot.stop', {})
-        if name == 'duck_start_walk':
-            return await self.robot.call('robot.enable', {'on': True, 'toggle': False})
+
+        # 5) 站/坐：完整姿态流程（含上电 robot.init 从卸力站起）。
+        if name == 'duck_stand':
+            return await self._stand()
+        if name == 'duck_sit':
+            return await self._sit()
+
+        # 6) 技能：站好、策略在跑才做（照 PostureCommands._require_driving）。
         if name == 'duck_skill':
+            ready = await self._ensure_driving()
+            if not ready.get('accepted'):
+                return ready
             return await self.robot.call('robot.do', {'skill': args.get('skill')})
-        if name in ('duck_stand', 'duck_sit'):
-            return await self._sit_stand(name)
-        # duck_move / duck_step / duck_spin → 速度脉冲（结束自动停由上层/robotd 保证）。
+
+        # 7) 走路类（start_walk/move/step/spin）：先做准备（站起→切 walk→启策略），再执行。
+        prep = await self._prepare_walk()
+        if not prep.get('accepted'):
+            return prep
+        if name == 'duck_start_walk':
+            return {'accepted': True, 'walking': True}  # 准备已启策略，等同中控「开始走」
+        return await self._move_pulse(name, args)
+
+    async def _ensure_policy(self):
+        """站起后把走策略自己开起来（照 PostureCommands._ensure_policy）：窗口内 stop→enable 重试＋回读。"""
+        deadline = self.clock() + POLICY_START_S
+        next_try, last = 0.0, None
+        while True:
+            bus = await self._bus()
+            if bus.get('policy_enabled') is True:
+                return
+            now = self.clock()
+            if now >= next_try:
+                try:
+                    await self._request('robot.stop')
+                    await self._request('robot.enable', {'on': True, 'toggle': False})
+                except RuntimeError as error:
+                    last = str(error)
+                    if not _policy_settling(last):
+                        raise
+                next_try = now + POLICY_RETRY_S
+            if now >= deadline:
+                raise RuntimeError(_policy_refusal(bus) or last or 'walking policy was not started')
+            await self.sleep(self.poll)
+
+    async def _stand(self):
+        """站起来（照 PostureCommands stand）：卸力→robot.init；等回读站直＋上劲＋回中→启策略。"""
+        try:
+            pol, bus = await self._state()
+        except RuntimeError as error:
+            return {'accepted': False, 'reason': str(error)}
+        torque = torque_on(bus)
+        homed = pol.get('homed') is True or bus.get('homed') is True
+        initialized = False
+        try:
+            if pol.get('sitting') is False and torque and homed:
+                await self._ensure_policy()  # 已站立：仅确保策略在跑
+                return {'accepted': True, 'changed': False, 'sitting': False}
+            if pol.get('sitting') is False and not torque:
+                await self._request('robot.init')  # 上电卸力态：形成站姿
+                initialized = True
+            else:
+                if not torque or not homed:
+                    return {'accepted': False, 'reason': 'robot must be upright and homed with torque confirmed'}
+                if not any(isinstance(s, dict) and s.get('slot') == 'sitstand' and s.get('path') and not s.get('error')
+                           for s in pol.get('slots', [])):
+                    return {'accepted': False, 'reason': 'sit/stand policy is not installed'}
+                if bus.get('policy_enabled') is not True:
+                    if pol.get('sitting'):
+                        return {'accepted': False, 'reason': 'sitting with policy off; use the existing recovery procedure'}
+                    await self._ensure_policy()
+                pol, _ = await self._state()
+                if pol.get('sitting') is not False:
+                    await self._request('robot.do', {'skill': 'sit_toggle'})
+            deadline = self.clock() + self.timeout
+            while True:
+                pol, bus = await self._state()
+                ready = pol.get('sitting') is False
+                if initialized:
+                    ready = ready and (pol.get('homed') is True or bus.get('homed') is True) and torque_on(bus)
+                if ready:
+                    await self._ensure_policy()
+                    return {'accepted': True, 'changed': True, 'sitting': False}
+                if self.clock() >= deadline:
+                    return {'accepted': False, 'reason': 'posture request accepted but target state not confirmed'}
+                await self.sleep(self.poll)
+        except RuntimeError as error:
+            return {'accepted': False, 'reason': str(error)}
+
+    async def _sit(self):
+        """坐下：站姿＋策略在跑时 sit_toggle 切换＋回读 sitting 到位。"""
+        try:
+            pol, bus = await self._state()
+        except RuntimeError as error:
+            return {'accepted': False, 'reason': str(error)}
+        if pol.get('sitting') is True:
+            return {'accepted': True, 'changed': False, 'sitting': True}
+        if not torque_on(bus) or not (pol.get('homed') is True or bus.get('homed') is True):
+            return {'accepted': False, 'reason': 'robot must be upright and homed with torque confirmed'}
+        try:
+            if bus.get('policy_enabled') is not True:
+                await self._ensure_policy()
+            await self._request('robot.do', {'skill': 'sit_toggle'})
+            deadline = self.clock() + self.timeout
+            while True:
+                pol, _ = await self._state()
+                if pol.get('sitting') is True:
+                    return {'accepted': True, 'changed': True, 'sitting': True}
+                if self.clock() >= deadline:
+                    return {'accepted': False, 'reason': '未读回坐下到位状态'}
+                await self.sleep(self.poll)
+        except RuntimeError as error:
+            return {'accepted': False, 'reason': str(error)}
+
+    async def _ensure_driving(self):
+        """技能前置（照 PostureCommands._require_driving）：站着、上劲、回中、策略在跑（必要时自启）。"""
+        try:
+            pol, bus = await self._state()
+        except RuntimeError as error:
+            return {'accepted': False, 'reason': str(error)}
+        if not torque_on(bus) or not (pol.get('homed') is True or bus.get('homed') is True):
+            return {'accepted': False, 'reason': 'robot must be upright and homed with torque confirmed'}
+        if pol.get('sitting'):
+            return {'accepted': False, 'reason': 'robot is sitting; stand up first'}
+        try:
+            if bus.get('policy_enabled') is not True:
+                await self._ensure_policy()
+        except RuntimeError as error:
+            return {'accepted': False, 'reason': str(error)}
+        return {'accepted': True}
+
+    async def _prepare_walk(self):
+        """走路准备（镜像 Studio prepare_group，脱离 PadOps）：清残留→必要时站起→切 walk→启策略。"""
+        try:
+            bus = await self._bus()
+            await self.robot.call('robot.stop', {})
+            await self.robot.call('robot.pose', {'active': False})  # 清残留身体覆盖，免得盖住步态输出
+            pol = await self.robot.call('robot.policies', {})
+            if not torque_on(bus) or bus.get('homed') is not True or pol.get('sitting') is True:
+                stand = await self._stand()
+                if not stand.get('accepted'):
+                    return stand
+            pol = await self.robot.call('robot.policies', {})
+            mode = pol.get('mode')
+            if mode not in ('walk', 'roller'):
+                return {'accepted': False, 'reason': '读不到当前走路/轮滑模式，未执行动作'}
+            if mode != 'walk':
+                await self._request('robot.setMode', {'mode': 'walk'})
+                deadline = self.clock() + self.timeout
+                while True:
+                    pol = await self.robot.call('robot.policies', {})
+                    if pol.get('mode') == 'walk':
+                        break
+                    if self.clock() >= deadline:
+                        return {'accepted': False, 'reason': '未读回目标运动模式，后续动作已取消'}
+                    await self.sleep(self.poll)
+            await self._ensure_policy()
+            return {'accepted': True}
+        except RuntimeError as error:
+            return {'accepted': False, 'reason': str(error)}
+
+    async def _move_pulse(self, name, args):
+        """速度脉冲：按 seconds 周期发 robot.move，期间复查策略仍在跑，结束 robot.stop（照 Studio duck_move）。"""
         vx, vy, vyaw = self._velocity(name, args)
-        return await self.robot.call('robot.move', {'vx': vx, 'vy': vy, 'vyaw': vyaw})
+        seconds = float(args.get('seconds', 1.0))
+        pulses = max(1, int(round(seconds / self.poll)))
+        try:
+            for _ in range(pulses):
+                bus = await self._bus()
+                if bus.get('policy_motion_enabled', bus.get('policy_enabled')) is not True:
+                    return {'accepted': False, 'reason': '行走策略已关闭，动作已取消'}
+                await self.robot.call('robot.move', {'vx': vx, 'vy': vy, 'vyaw': vyaw})
+                await self.sleep(self.poll)
+        finally:
+            try:
+                await self.robot.call('robot.stop', {})
+            except Exception:
+                pass
+        return {'accepted': True, 'moved': True, 'vx': vx, 'vy': vy, 'vyaw': vyaw}
 
     @staticmethod
     def _velocity(name, args):
@@ -102,21 +315,6 @@ class ToolExecutor:
             return (0, 0, w) if args.get('direction') == 'left' else (0, 0, -w)
         return (args.get('vx', 0), args.get('vy', 0), args.get('vyaw', 0))
 
-    async def _sit_stand(self, name):
-        """站/坐：sit_toggle 切换＋回读 sitting 到位（骨架镜像 duck-echo）。"""
-        desired = name == 'duck_sit'
-        pol = await self.robot.call('robot.policies', {})
-        if pol.get('sitting') is desired:
-            return {'accepted': True, 'changed': False}
-        await self.robot.call('robot.do', {'skill': 'sit_toggle'})
-        deadline = self.clock() + self.timeout
-        while self.clock() < deadline:
-            pol = await self.robot.call('robot.policies', {})
-            if pol.get('sitting') is desired:
-                return {'accepted': True, 'changed': True}
-            await asyncio.sleep(self.poll)
-        return {'accepted': False, 'reason': '未读回坐站到位状态'}
-
     async def _relax(self):
         """卸力：发 robot.relax 后回读扭矩真关才算成功（红线：只认回读）。"""
         await self.robot.call('robot.relax', {})
@@ -124,7 +322,7 @@ class ToolExecutor:
         while self.clock() < deadline:
             if not torque_on(await self._bus()):
                 return {'accepted': True, 'relaxed': True}
-            await asyncio.sleep(self.poll)
+            await self.sleep(self.poll)
         return {'accepted': False, 'reason': '卸力后未回读到扭矩关闭'}
 
     async def _shutdown(self):
@@ -134,3 +332,41 @@ class ToolExecutor:
             if why:
                 return {'accepted': False, 'reason': why}
         return await self.robot.call('robot.shutdown', {})
+
+
+# 鸭叫音效（与 Studio ai_tools.SOUNDS 一致）。
+SOUNDS = ['alarm', 'greet', 'inquire', 'peck', 'chirp', 'coo', 'wheee']
+
+
+def _num(lo, hi):
+    return {'type': 'number', 'minimum': lo, 'maximum': hi}
+
+
+def tool_schemas():
+    """模型工具清单（扁平 type/name/description/parameters，千问 Realtime 已验证可用）。
+
+    描述写明「自动站起→切走路模型→启策略」，让模型知道上电态可直接调 duck_move/duck_stand，
+    不必让用户手动先站再走。运动工具受避障/手柄/模式守卫；卸力/关机受维护守卫。
+    """
+    def fn(name, description, properties, required):
+        return {'type': 'function', 'name': name, 'description': description,
+                'parameters': {'type': 'object', 'properties': properties, 'required': required,
+                               'additionalProperties': False}}
+    return [
+        fn('duck_stand', '站起来。上电卸力或策略未开也可调用，自动形成站姿并等站稳、开启策略；已站立则不重复动作。', {}, []),
+        fn('duck_sit', '坐下。站着且策略在跑时切换坐姿并等坐稳。', {}, []),
+        fn('duck_start_walk', '开始走：开启走路策略，等同中控「开始走」按钮，会自动站起并切到走路模型，但不发送前进速度。', {}, []),
+        fn('duck_move', '短时行走或转向。vx 前进、vy 左移、vyaw 左转（负为右转），到时自动停止。自动检查站姿、切走路模型并开启策略后执行，上电态可直接调用。',
+           {'vx': _num(-.15, .15), 'vy': _num(-.1, .1), 'vyaw': _num(-.6, .6), 'seconds': _num(.2, 3)}, ['vx', 'vy', 'vyaw', 'seconds']),
+        fn('duck_step', '走一小步：向指定方向推到底保持约 1 秒再回中。用户说「往前走一步/走一小步」时优先用此工具。',
+           {'direction': {'type': 'string', 'enum': ['forward', 'backward', 'left', 'right', 'turn_left', 'turn_right']}}, ['direction']),
+        fn('duck_spin', '原地转完整一圈 360 度，到达后自动停止。转圈用此工具，不要用 duck_move 猜时间。',
+           {'direction': {'type': 'string', 'enum': ['left', 'right']}}, ['direction']),
+        fn('duck_stop', '停止行走，不卸力。', {}, []),
+        fn('duck_skill', '执行已安装技能（如前滚翻 roulade、低头捡东西 ground_pick）。须站好、策略在跑。',
+           {'skill': {'type': 'string'}}, ['skill']),
+        fn('duck_sound', '播放鸭叫声音，在语音回复结束后执行。卸力时也能叫。',
+           {'tag': {'type': 'string', 'enum': SOUNDS}}, ['tag']),
+        fn('duck_relax', '卸力（放松电机），会回读确认扭矩真关。', {}, []),
+        fn('duck_shutdown', '关机。软件更新/标定中会被拒绝；由主程序编排坐→卸力→断电。', {}, []),
+    ]

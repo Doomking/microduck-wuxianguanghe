@@ -1,0 +1,15 @@
+[Unit]
+Description=Microduck voice mic arbiter (cloud duck-voice vs offline duck-echo)
+After=network.target microduck-studio.service aic3104-init.service
+
+[Service]
+Type=simple
+User=root
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/microduck/software/current/duck-voice/voice_arbiter.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

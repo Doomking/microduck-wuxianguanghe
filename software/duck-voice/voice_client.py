@@ -76,8 +76,21 @@ class VoiceSession:
         t = ev.get('type')
         if t == 'response.function_call_arguments.done':
             name = ev.get('name')
-            args = json.loads(ev.get('arguments') or '{}')
-            result = await self.executor.execute(name, args)
+            try:
+                args = json.loads(ev.get('arguments') or '{}')
+                if not isinstance(args, dict):
+                    args = {}
+            except (ValueError, TypeError):
+                # 模型偶尔返回不完整/非法 JSON 参数：回错误结果让模型重试，不崩会话。
+                result = {'accepted': False, 'reason': '工具参数解析失败，请重新调用'}
+                await self.client.send(tool_result_item(ev.get('call_id'), result))
+                await self.client.send({'type': 'response.create'})
+                return {'action': 'model_response', 'result': result}
+            try:
+                result = await self.executor.execute(name, args)
+            except Exception as error:
+                # 工具执行意外异常也不崩会话：回错误让模型解释。
+                result = {'accepted': False, 'reason': f'工具执行异常：{error}'[:200]}
             self.executed.append({'name': name, 'args': args, 'result': result})
             await self.client.send(tool_result_item(ev.get('call_id'), result))
             routing = route_response([{'name': name, 'arguments': args}], self.fixed_enabled)

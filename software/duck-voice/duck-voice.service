@@ -1,4 +1,5 @@
 [Unit]
+Conflicts=duck-echo.service
 Description=Microduck end-to-end realtime voice bridge (Qwen Omni-Realtime)
 After=sound.target microduck-studio.service aic3104-init.service
 Wants=microduck-studio.service
