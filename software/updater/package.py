@@ -15,7 +15,7 @@ VOICE = {'duck_echo.py','audio_control.py','continuous_audio.py','music_feel.py'
          'rnnoise_filter.py','rnnoise_stream.c','build_rnnoise.py','microphone_inputs.py',
          'music_interaction.py','speech_control.py','voice_commands.py','pad_mapping.py','duck-echo.service','install.py'}
 # 端到端语音桥运行文件白名单（仅服务模块＋单元；测试/mock/README 不进包）。
-DUCK_VOICE = {'duck_voice.py','voice_tools.py','voice_client.py','voice_avoid.py','voice_runtime.py','voice_arbiter.py','duck-voice.service','microduck-voice-arbiter.service'}
+DUCK_VOICE = {'duck_voice.py','voice_tools.py','voice_client.py','voice_avoid.py','voice_runtime.py','voice_arbiter.py','voice_denoise.py','duck-voice.service','microduck-voice-arbiter.service'}
 
 class PackageError(ValueError): pass
 

@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, os.environ.get('ASR_DEPS', '/opt/microduck/resources/asr-deps'))
 from duck_voice import load_config, session_update, audio_append, tool_result_item, route_response, pad_active
 from voice_tools import ToolExecutor, tool_schemas
+from voice_denoise import denoise_command, denoise_available
 
 CAPTURE_DEV = os.environ.get('ECHO_CAPTURE', 'plughw:CARD=aic3104,DEV=0')
 PLAYBACK_DEV = os.environ.get('ECHO_PLAYBACK', 'plughw:CARD=aic3104,DEV=0')
@@ -28,25 +29,45 @@ ROBOT_SOCK = os.environ.get('ROBOT_SOCKET', '/run/robotd.sock')
 
 
 class AlsaIO:
-    """采集：arecord 立体声 16k，取右声道(index1)→单声道 PCM16。播放：单声道→立体声 24k。"""
+    """采集：arecord 立体声 16k →(可选 webrtcdsp 降噪)→单声道 PCM16。播放：单声道→立体声 24k。
+
+    denoise：降噪管线命令（voice_denoise.denoise_command）；None=原始抽右声道(index1)。
+    降噪管线输出已是单声道，直接读；原始模式每 4 字节帧取后 2 字节（右声道）。
+    """
+    def __init__(self, denoise=None):
+        self.denoise = denoise
+
     def capture_stream(self):
         proc = subprocess.Popen(['arecord', '-q', '-D', CAPTURE_DEV, '-t', 'raw',
                                  '-f', 'S16_LE', '-c', '2', '-r', str(IN_RATE)],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        cleaner = None
         try:
-            while True:
-                block = proc.stdout.read(4096)  # 立体声帧
-                if not block:
-                    break
-                # 取右声道：每 4 字节帧取后 2 字节
-                mono = b''.join(block[i + 2:i + 4] for i in range(0, len(block) - 3, 4))
-                yield mono
+            if self.denoise:
+                cleaner = subprocess.Popen(self.denoise, stdin=proc.stdout,
+                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                proc.stdout.close()  # 让降噪进程独占 arecord 输出
+                while True:
+                    block = cleaner.stdout.read(4096)  # 降噪后单声道
+                    if not block:
+                        break
+                    yield block
+            else:
+                while True:
+                    block = proc.stdout.read(4096)  # 立体声帧
+                    if not block:
+                        break
+                    mono = b''.join(block[i + 2:i + 4] for i in range(0, len(block) - 3, 4))
+                    yield mono
         finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except Exception:
-                proc.kill()
+            for p in (cleaner, proc):  # 先停降噪再停 arecord，避免泄漏占麦
+                if p is None:
+                    continue
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except Exception:
+                    p.kill()
 
     def play(self, pcm_mono, rate=OUT_RATE):
         # 单声道→立体声（每样本重复到 L/R）
@@ -175,7 +196,13 @@ def run_daemon(config_path):
     from voice_client import RealtimeClient, VoiceSession
     set_capture_gain(int(os.environ.get('DUCK_VOICE_CAPTURE_GAIN', '0')))  # 防削顶，保证 VAD 可识别
     set_playback_volume(int(os.environ.get('DUCK_VOICE_PLAY_DAC', '90')), int(os.environ.get('DUCK_VOICE_PLAY_HP', '4')))  # 舒适输出音量
-    audio = AlsaIO()
+    # 降噪：风扇/环境噪声会淹没原始麦克风致云端 VAD 失效；对齐 duck-echo 加 webrtcdsp。
+    # 配置 denoise=off 或系统无 webrtcdsp 时回退原始采集。
+    denoise_level = config.get('denoise', 'high')
+    denoise = denoise_command(channel=1, rate=IN_RATE, level=denoise_level) \
+        if denoise_level in ('low', 'moderate', 'high', 'very-high') and denoise_available() else None
+    print('[duck-voice] 降噪:', denoise_level if denoise else 'off(原始)', flush=True)
+    audio = AlsaIO(denoise=denoise)
     robot = RobotClient()
     executor = ToolExecutor(robot)
     wake = WakeGate(config.get('wake_word', '鸭鸭'), config.get('wake_sensitivity', 0.6)) if config.get('wake_enabled', True) else None

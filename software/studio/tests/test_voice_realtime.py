@@ -82,11 +82,12 @@ class VoiceRealtimeTests(unittest.TestCase):
         self.assertEqual(item['voice'], 'Tina')
         self.assertEqual(item['idle_close_s'], 30.0)
         self.assertEqual(item['pad_active_window_s'], 1.0)
+        self.assertEqual(item['denoise'], 'high')
 
     def test_field_validation(self):
         for bad in ({'mode': 'push'}, {'wake_sensitivity': 1.5}, {'idle_close_s': 1},
                     {'pad_active_window_s': 9}, {'wake_enabled': 'yes'}, {'fixed_phrase': 1},
-                    {'provider': 'openai'}, {'auth_mode': 'basic'}):
+                    {'provider': 'openai'}, {'auth_mode': 'basic'}, {'denoise': 'bogus'}):
             with self.subTest(bad=bad), self.assertRaises(VoiceError):
                 self.save(model='m', **bad)
 
