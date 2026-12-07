@@ -7,6 +7,7 @@ import asyncio
 import unittest
 from unittest import mock
 
+import json
 import voice_runtime as vr
 
 
@@ -55,6 +56,63 @@ class RobotClientAsyncTests(unittest.TestCase):
             result = asyncio.run(client.call('robot.busStatus', {}))
             self.assertEqual(result, {'ok': True})
             m.assert_called_once_with('robot.busStatus', {})
+
+
+class FakeRec:
+    """假 Vosk 识别器：按脚本返回 (是否端点, 文本)。"""
+    def __init__(self, results):
+        self.results = list(results); self.i = 0; self.endpoint = False; self.text = ''
+    def AcceptWaveform(self, mono):
+        if self.i < len(self.results):
+            self.endpoint, self.text = self.results[self.i]; self.i += 1
+        else:
+            self.endpoint, self.text = False, ''
+        return self.endpoint
+    def Result(self):
+        return json.dumps({'text': self.text if self.endpoint else ''})
+    def PartialResult(self):
+        return json.dumps({'partial': self.text if not self.endpoint else ''})
+
+
+class FakeAudio:
+    def __init__(self, chunks):
+        self.chunks = chunks; self.closed = False
+    def capture_stream(self):
+        try:
+            for c in self.chunks:
+                yield c
+        finally:
+            self.closed = True
+
+
+class WakeTests(unittest.TestCase):
+    def test_wake_match(self):
+        self.assertTrue(vr.wake_match('鸭 鸭', '鸭鸭'))
+        self.assertTrue(vr.wake_match('你好鸭鸭', '鸭鸭'))
+        self.assertFalse(vr.wake_match('你好', '鸭鸭'))
+        self.assertFalse(vr.wake_match('', '鸭鸭'))
+        self.assertFalse(vr.wake_match('鸭鸭', ''))
+
+    def test_wake_grammar_limits_vocab(self):
+        g = json.loads(vr.wake_grammar('鸭鸭'))
+        self.assertEqual(g, ['鸭鸭', '[unk]'])
+
+    def test_wake_detected_partial_and_releases_mic(self):
+        audio = FakeAudio([b'x', b'y'])
+        gate = vr.WakeGate('鸭鸭', rec=FakeRec([(False, '鸭鸭')]))
+        self.assertTrue(gate.listens_for_wake(audio))
+        self.assertTrue(audio.closed)  # 释放麦克风
+
+    def test_wake_detected_endpoint(self):
+        audio = FakeAudio([b'x'])
+        gate = vr.WakeGate('鸭鸭', rec=FakeRec([(True, '鸭鸭')]))
+        self.assertTrue(gate.listens_for_wake(audio))
+
+    def test_wake_timeout_returns_false(self):
+        audio = FakeAudio([b'x'] * 100)
+        gate = vr.WakeGate('鸭鸭', rec=FakeRec([(False, '别的')]))
+        self.assertFalse(gate.listens_for_wake(audio, timeout=0))
+        self.assertTrue(audio.closed)
 
 
 if __name__ == '__main__':

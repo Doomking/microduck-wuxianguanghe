@@ -31,7 +31,7 @@ done
 [ -n "$IP" ] || { echo "用法：sh install-duck-voice.sh <鸭子IP> [release公钥.pub] [--dry-run] [--start]" >&2; exit 2; }
 
 # 运行文件白名单（与 updater/package.py DUCK_VOICE 一致；不含测试/mock/README）。
-MODULES="duck_voice.py voice_tools.py voice_client.py voice_avoid.py"
+MODULES="duck_voice.py voice_tools.py voice_client.py voice_avoid.py voice_runtime.py voice_arbiter.py"
 REMOTE_DIR=/opt/duck-voice
 UNIT_PATH=/etc/systemd/system/duck-voice.service
 
@@ -40,6 +40,7 @@ unit_content() {
     cat <<'UNIT'
 [Unit]
 Description=Microduck end-to-end realtime voice bridge
+Conflicts=duck-echo.service
 After=sound.target microduck-studio.service aic3104-init.service
 Wants=microduck-studio.service
 [Service]
@@ -63,6 +64,25 @@ WantedBy=multi-user.target
 UNIT
 }
 
+# 仲裁器单元（root，按云连通性切换 duck-voice/duck-echo 占麦）。
+arbiter_unit_content() {
+    cat <<'UNIT'
+[Unit]
+Description=Microduck voice mic arbiter (cloud duck-voice vs offline duck-echo)
+After=network.target microduck-studio.service aic3104-init.service
+[Service]
+Type=simple
+User=root
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/duck-voice/voice_arbiter.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
 say() { echo "[install-duck-voice] $*"; }
 
 if [ "$DRY" = 1 ]; then
@@ -75,7 +95,7 @@ if [ "$DRY" = 1 ]; then
     else
         say "  （未给公钥：跳过信任库步骤；你的签名包将不被信任）"
     fi
-    say "  将 systemctl daemon-reload ＋ enable duck-voice$([ "$START" = 1 ] && echo ' ＋ start')"
+    say "  将 daemon-reload ＋ 装仲裁器单元 ＋ unmask duck-echo ＋ disable duck-voice ＋ enable microduck-voice-arbiter$([ "$START" = 1 ] && echo ' ＋ start 仲裁器')"
     say "干跑结束，未做任何改动。"
     exit 0
 fi
@@ -89,13 +109,14 @@ for m in $MODULES; do
     cp "$HERE/$m" "$STAGE/$m"
 done
 unit_content > "$STAGE/duck-voice.service"
+arbiter_unit_content > "$STAGE/microduck-voice-arbiter.service"
 if [ -n "$PUBKEY" ]; then
     [ -f "$PUBKEY" ] || { echo "公钥文件不存在：$PUBKEY" >&2; exit 1; }
     cp "$PUBKEY" "$STAGE/release-wuxianguanghe.pub"
 fi
 
 say "打包并上传到 $IP …"
-tar -czf "$STAGE/payload.tgz" -C "$STAGE" $MODULES duck-voice.service $([ -n "$PUBKEY" ] && echo release-wuxianguanghe.pub)
+tar -czf "$STAGE/payload.tgz" -C "$STAGE" $MODULES duck-voice.service microduck-voice-arbiter.service $([ -n "$PUBKEY" ] && echo release-wuxianguanghe.pub)
 scp -q "$STAGE/payload.tgz" "radxa@$IP:/tmp/duck-voice-install.tgz"
 
 say "在 $IP 上安装 …"
@@ -105,10 +126,11 @@ cd /tmp
 mkdir -p /tmp/duck-voice-install
 tar -xzf /tmp/duck-voice-install.tgz -C /tmp/duck-voice-install
 sudo install -d -o root -g root -m 0755 /opt/duck-voice
-for m in duck_voice.py voice_tools.py voice_client.py voice_avoid.py; do
+for m in duck_voice.py voice_tools.py voice_client.py voice_avoid.py voice_runtime.py voice_arbiter.py; do
     sudo install -o root -g root -m 0644 "/tmp/duck-voice-install/$m" "/opt/duck-voice/$m"
 done
 sudo install -o root -g root -m 0644 /tmp/duck-voice-install/duck-voice.service /etc/systemd/system/duck-voice.service
+sudo install -o root -g root -m 0644 /tmp/duck-voice-install/microduck-voice-arbiter.service /etc/systemd/system/microduck-voice-arbiter.service
 if [ -f /tmp/duck-voice-install/release-wuxianguanghe.pub ]; then
     for d in /etc/robot/trusted_keys /etc/microduck-updater/trusted_keys; do
         sudo install -d -o root -g root -m 0755 "$d"
@@ -116,8 +138,10 @@ if [ -f /tmp/duck-voice-install/release-wuxianguanghe.pub ]; then
     done
 fi
 sudo systemctl daemon-reload
-sudo systemctl enable duck-voice
-[ "$START" = 1 ] && sudo systemctl start duck-voice || true
+sudo systemctl unmask duck-echo 2>/dev/null || true
+sudo systemctl disable duck-voice 2>/dev/null || true
+sudo systemctl enable microduck-voice-arbiter
+[ "$START" = 1 ] && sudo systemctl start microduck-voice-arbiter || true
 rm -rf /tmp/duck-voice-install /tmp/duck-voice-install.tgz
 echo "安装完成。"
 REMOTE

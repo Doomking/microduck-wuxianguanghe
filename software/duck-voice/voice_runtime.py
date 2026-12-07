@@ -118,14 +118,34 @@ class RobotClient:
         return await asyncio.to_thread(self._call_sync, method, params)
 
 
+def wake_grammar(word):
+    """唤醒词 spotting 语法：只认唤醒词＋[unk]。限定词表大幅提升唤醒准确率（全词表易误识/漏识）。"""
+    return json.dumps([word, '[unk]'], ensure_ascii=False)
+
+
+def wake_match(text, word):
+    """识别文本是否含唤醒词（去空格匹配）。纯函数，便于单测。"""
+    if not text or not word:
+        return False
+    return word in text.replace(' ', '')
+
+
 class WakeGate:
-    """本地 Vosk 唤醒词 spotting：听到唤醒词返回 True。复用 asr-deps＋模型。"""
-    def __init__(self, word, sensitivity=0.6):
+    """本地 Vosk 唤醒词 spotting：听到唤醒词返回 True。
+
+    用语法限定识别器（wake_grammar）只认唤醒词＋[unk]，比全词表 spotting 稳得多。
+    rec 可注入（测试用假识别器）；默认复用 asr-deps＋small-cn 模型。
+    """
+    def __init__(self, word, sensitivity=0.6, rec=None,
+                 model_path='/opt/microduck/resources/models/vosk-model-small-cn-0.22'):
         self.word = word
         self.sensitivity = sensitivity
-        sys.path.insert(0, '/opt/microduck/resources/asr-deps')
-        from vosk import Model, KaldiRecognizer
-        self.rec = KaldiRecognizer(Model('/opt/microduck/resources/models/vosk-model-small-cn-0.22'), IN_RATE)
+        if rec is not None:
+            self.rec = rec
+        else:
+            sys.path.insert(0, '/opt/microduck/resources/asr-deps')
+            from vosk import Model, KaldiRecognizer
+            self.rec = KaldiRecognizer(Model(model_path), IN_RATE, wake_grammar(word))
 
     def listens_for_wake(self, audio: AlsaIO, timeout=60):
         deadline = time.monotonic() + timeout
@@ -134,10 +154,13 @@ class WakeGate:
             for mono in gen:
                 if time.monotonic() > deadline:
                     return False
+                # 端点结果与_partial 都查，唤醒词一出现即触发（不必等说完）。
                 if self.rec.AcceptWaveform(mono):
                     text = json.loads(self.rec.Result()).get('text', '')
-                    if self.word in text.replace(' ', ''):
-                        return True
+                else:
+                    text = json.loads(self.rec.PartialResult()).get('partial', '')
+                if wake_match(text, self.word):
+                    return True
             return False
         finally:
             gen.close()  # 触发生成器 finally，终止 arecord，避免泄漏占麦

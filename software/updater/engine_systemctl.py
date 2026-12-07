@@ -9,7 +9,7 @@ def allowed(program,arguments,offline=False):
     if program!='systemctl' or not arguments: return False
     if arguments[0] in {'show','is-active','is-enabled'}: return True
     return (arguments[0] in {'restart','reset-failed'} and len(arguments)>1
-        and all(name.removesuffix('.service') in {'microduck-studio','duck-echo','duck-voice'} for name in arguments[1:]))
+        and all(name.removesuffix('.service') in {'microduck-studio','duck-echo','duck-voice','microduck-voice-arbiter'} for name in arguments[1:]))
 
 if __name__=='__main__':
     if not allowed(Path(sys.argv[0]).name,sys.argv[1:],os.environ.get('MICRODUCK_OFFLINE_BUILD')=='1'):

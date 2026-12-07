@@ -39,7 +39,7 @@ type = "local_dir"
 path = {q(at('/var/lib/microduck-updater/catalog'))}
 [component.software.on_apply]
 action = "{'restart' if live else 'none'}"
-''' + ('units = ["microduck-studio", "duck-echo", "duck-voice"]\n' if live else '') + (f'''[component.software.health]
+''' + ('units = ["microduck-studio", "duck-echo", "duck-voice", "microduck-voice-arbiter"]\n' if live else '') + (f'''[component.software.health]
 probe = "command"
 program = "/usr/bin/python3"
 args = ["{STABLE}/health.py"]
@@ -71,6 +71,7 @@ WantedBy=multi-user.target
 '''
 VOICE='''[Unit]
 Description=Microduck local R3 voice
+Conflicts=duck-voice.service
 Requires=microduck-voice-prepare.service
 After=sound.target microduck-voice-prepare.service microduck-update-control.service
 [Service]
@@ -107,6 +108,7 @@ WantedBy=multi-user.target
 # 端到端语音桥单元：纯 Python 服务，运行文件随签名软件包安装到 current/duck-voice/。
 DUCK_VOICE='''[Unit]
 Description=Microduck end-to-end realtime voice bridge
+Conflicts=duck-echo.service
 After=sound.target microduck-studio.service aic3104-init.service
 Wants=microduck-studio.service
 [Service]
@@ -127,6 +129,20 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+[Install]
+WantedBy=multi-user.target
+'''
+ARBITER='''[Unit]
+Description=Microduck voice mic arbiter (cloud duck-voice vs offline duck-echo)
+After=network.target microduck-studio.service aic3104-init.service
+[Service]
+Type=simple
+User=root
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/microduck/software/current/duck-voice/voice_arbiter.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
 [Install]
 WantedBy=multi-user.target
 '''
@@ -179,7 +195,7 @@ NoNewPrivileges=true
 [Install]
 WantedBy=multi-user.target
 '''
-UNITS={'microduck-studio.service':STUDIO,'duck-echo.service':VOICE,'duck-voice.service':DUCK_VOICE,'microduck-voice-prepare.service':MIC,
+UNITS={'microduck-studio.service':STUDIO,'duck-echo.service':VOICE,'duck-voice.service':DUCK_VOICE,'microduck-voice-arbiter.service':ARBITER,'microduck-voice-prepare.service':MIC,
        'microduck-updater-engine.service':ENGINE,'microduck-update-control.service':CONTROL}
 STUDIO_OVERRIDE='[Service]\nExecStart=\n'+next(line for line in STUDIO.splitlines() if line.startswith('ExecStart='))+'\n'
 
@@ -385,7 +401,7 @@ def bootstrap(root,package,public_key,engine,engine_command=None,offline=False):
             require_model_idle(robot)
             atomic_json('/run/microduck-updater/protected-services.json',identities())
             stopped=True
-            subprocess.run(['systemctl','stop','microduck-studio','duck-echo','duck-voice'],check=True)
+            subprocess.run(['systemctl','stop','microduck-voice-arbiter','microduck-studio','duck-echo','duck-voice'],check=True)
             require_model_idle(robot)
             legacy=root/'home/radxa/studio-dev/state'; destination=root/'var/lib/microduck-studio'
             if legacy.is_dir():
@@ -404,14 +420,14 @@ def bootstrap(root,package,public_key,engine,engine_command=None,offline=False):
             if not link.exists() and not link.is_symlink(): link.symlink_to('../'+name)
         if live:
             subprocess.run(['systemctl','daemon-reload'],check=True)
-            subprocess.run(['systemctl','start','microduck-updater-engine','microduck-studio','duck-echo','duck-voice'],check=True)
+            subprocess.run(['systemctl','start','microduck-updater-engine','microduck-studio','duck-echo','duck-voice','microduck-voice-arbiter'],check=True)
             from health import wait_healthy
             wait_healthy(90)
             os.close(gate_descriptor);gate_descriptor=None;live_marker.unlink(missing_ok=True)
             subprocess.run(['systemctl','start','microduck-update-control'],check=True)
         return {'version':metadata['version'],'backup':str(backup),'offline':offline}
     except Exception:
-        if live and stopped: subprocess.run(['systemctl','stop','microduck-studio','duck-echo','duck-voice','microduck-update-control','microduck-updater-engine'],check=False)
+        if live and stopped: subprocess.run(['systemctl','stop','microduck-voice-arbiter','microduck-studio','duck-echo','duck-voice','microduck-update-control','microduck-updater-engine'],check=False)
         for name in reversed(replaced):
             target=root/name
             if target.is_dir() and not target.is_symlink(): shutil.rmtree(target)
