@@ -15,6 +15,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+# websockets/vosk 在 asr-deps（与 duck-echo 共用），需显式加路径。
+sys.path.insert(0, os.environ.get('ASR_DEPS', '/opt/microduck/resources/asr-deps'))
 from duck_voice import load_config, session_update, audio_append, tool_result_item, route_response, pad_active
 from voice_tools import ToolExecutor
 
@@ -41,6 +43,10 @@ class AlsaIO:
                 yield mono
         finally:
             proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
 
     def play(self, pcm_mono, rate=OUT_RATE):
         # 单声道→立体声（每样本重复到 L/R）
@@ -88,14 +94,18 @@ class WakeGate:
 
     def listens_for_wake(self, audio: AlsaIO, timeout=60):
         deadline = time.monotonic() + timeout
-        for mono in audio.capture_stream():
-            if time.monotonic() > deadline:
-                return False
-            if self.rec.AcceptWaveform(mono):
-                text = json.loads(self.rec.Result()).get('text', '')
-                if self.word in text.replace(' ', ''):
-                    return True
-        return False
+        gen = audio.capture_stream()
+        try:
+            for mono in gen:
+                if time.monotonic() > deadline:
+                    return False
+                if self.rec.AcceptWaveform(mono):
+                    text = json.loads(self.rec.Result()).get('text', '')
+                    if self.word in text.replace(' ', ''):
+                        return True
+            return False
+        finally:
+            gen.close()  # 触发生成器 finally，终止 arecord，避免泄漏占麦
 
 
 def run_daemon(config_path):
