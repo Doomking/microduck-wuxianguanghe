@@ -154,6 +154,15 @@ class ExecutorTests(unittest.TestCase):
         self.assertFalse(r['accepted'])
         self.assertTrue(r['avoided'])
 
+    def test_turn_vyaw_zeroes_forward_component(self):
+        # 模型「向右转」误给 vx=0.15+vyaw=-0.6 → 纯转向：vx 清 0。
+        robot = FakeRobot()
+        ex = ToolExecutor(robot, sleep=nosleep)
+        run(ex.execute('duck_move', {'vx': 0.15, 'vyaw': -0.6, 'seconds': 0.2}))
+        move = [p for m, p in robot.calls if m == 'robot.move'][-1]
+        self.assertEqual(move['vx'], 0)
+        self.assertEqual(move['vyaw'], -0.6)
+
     def test_step_direction_velocity(self):
         robot = FakeRobot()
         ex = ToolExecutor(robot, sleep=nosleep)
@@ -254,8 +263,9 @@ class ToolSchemaTests(unittest.TestCase):
             self.assertIn('description', t)
             self.assertEqual(t['parameters']['type'], 'object')
         move = next(t for t in tool_schemas() if t['name'] == 'duck_move')
-        self.assertEqual(set(move['parameters']['required']), {'vx', 'vy', 'vyaw', 'seconds'})
+        self.assertEqual(move['parameters']['required'], ['vx'])  # 只需 vx，其余有默认值
         self.assertEqual(move['parameters']['properties']['vx']['maximum'], 0.15)
+        self.assertEqual(move['parameters']['properties']['seconds']['maximum'], 10)  # 持续动作可更长
 
 
 if __name__ == '__main__':

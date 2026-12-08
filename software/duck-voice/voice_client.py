@@ -20,7 +20,8 @@ class RealtimeClient:
 
     async def connect(self):
         # websockets 15.x 用 additional_headers 传握手头。
-        self.ws = await websockets.connect(self.url, additional_headers=self.headers)
+        # max_size 提到 8MB：摄像头 PNG 约 1.1MB，默认 1MB 会 1009 拒绝发图。
+        self.ws = await websockets.connect(self.url, additional_headers=self.headers, max_size=8 * 1024 * 1024)
 
     async def send(self, ev):
         await self.ws.send(json.dumps(ev, ensure_ascii=False))
@@ -92,7 +93,16 @@ class VoiceSession:
                 # 工具执行意外异常也不崩会话：回错误让模型解释。
                 result = {'accepted': False, 'reason': f'工具执行异常：{error}'[:200]}
             self.executed.append({'name': name, 'args': args, 'result': result})
-            await self.client.send(tool_result_item(ev.get('call_id'), result))
+            if name == 'duck_camera' and result.get('image'):
+                # 图像太大不走工具结果，经 input_image_buffer.append 作模型视觉输入。
+                await self.client.send(tool_result_item(ev.get('call_id'), {'accepted': True}))
+                img = result['image']
+                if img.startswith('data:'):
+                    img = img.split(',', 1)[1]
+                print('[voice_client] 发送图像 input_image_buffer, b64=%d字节' % len(img), flush=True)
+                await self.client.send({'type': 'input_image_buffer.append', 'image': img})
+            else:
+                await self.client.send(tool_result_item(ev.get('call_id'), result))
             routing = route_response([{'name': name, 'arguments': args}], self.fixed_enabled)
             # 仅「确实执行成功的运动」才播固定短语；让位/被拒/非运动 → 让模型解释或自由回复。
             if routing['mode'] == 'fixed' and result.get('accepted'):

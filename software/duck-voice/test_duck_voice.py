@@ -61,7 +61,8 @@ class ProtocolTests(unittest.TestCase):
         # VAD 连续对话：服务端断句，threshold/静音时长见 session_update（真机验证可用）。
         self.assertEqual(vad['session']['turn_detection'], {'type': 'server_vad', 'threshold': 0.0, 'silence_duration_ms': 600})
         self.assertEqual(vad['session']['modalities'], ['text', 'audio'])
-        self.assertEqual(vad['session']['instructions'], 'hi')
+        self.assertIn('运动指令硬规则', vad['session']['instructions'])
+        self.assertTrue(vad['session']['instructions'].startswith('hi'))
         manual = dv.session_update({'mode': 'manual'}, [])
         self.assertIsNone(manual['session']['turn_detection'])
 

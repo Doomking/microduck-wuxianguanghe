@@ -102,10 +102,16 @@ def session_update(config, tools):
     instructions 即系统 Prompt（含危险操作确认规则）；tools 即受控机器人工具。
     """
     mode = config.get('mode', 'vad')
+    # 运动类指令硬规则：模型必须调用工具执行，禁止只口头回应（真机反复出现「前进」只答不调工具）。
+    tool_rule = ('\n【运动指令硬规则】用户要求身体动作时必须立即调用工具真正执行，禁止只说话回应。'
+                 '站=duck_stand{}；坐=duck_sit{}；停=duck_stop{}；卸力=duck_relax{}；关机=duck_shutdown{}；'
+                 '技能=duck_skill{skill}。方向参数照抄：前进 duck_move{vx:0.15,vy:0,vyaw:0,seconds:5}；'
+                 '后退 duck_move{vx:-0.15,vy:0,vyaw:0,seconds:5}；左转 duck_move{vx:0,vy:0,vyaw:0.6,seconds:3}；'
+                 '右转 duck_move{vx:0,vy:0,vyaw:-0.6,seconds:3}。执行结果由系统告诉你，再据结果回复。')
     session = {
         'modalities': ['text', 'audio'],
         'voice': config.get('voice', 'Tina'),
-        'instructions': config.get('system_prompt', ''),
+        'instructions': (config.get('system_prompt', '') or '') + tool_rule,
         'tools': tools or [],
         'audio': {'input': {'format': {'type': 'pcm', 'sample_rate': 16000}},
                   'output': {'format': {'type': 'pcm', 'sample_rate': 24000}}},

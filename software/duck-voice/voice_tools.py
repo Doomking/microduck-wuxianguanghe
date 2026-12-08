@@ -54,7 +54,7 @@ class ToolExecutor:
     sleep：异步睡眠（注入便于测试）；clock：单调时钟。
     """
     def __init__(self, robot, pad_state=None, clock=time.monotonic, pad_window=1.0,
-                 maintenance=None, timeout=8.0, poll=0.1, avoidance=None, sleep=asyncio.sleep):
+                 maintenance=None, timeout=8.0, poll=0.1, avoidance=None, sleep=asyncio.sleep, camera=None):
         self.robot = robot
         self.pad_state = pad_state
         self.avoidance = avoidance
@@ -64,6 +64,7 @@ class ToolExecutor:
         self.timeout = timeout
         self.poll = poll
         self.sleep = sleep
+        self.camera = camera  # 异步取帧回调→data URL；None 表示无摄像头
 
     async def _bus(self):
         return await self.robot.call('robot.busStatus', {})
@@ -92,12 +93,19 @@ class ToolExecutor:
         if name == 'duck_sound':
             return await self.robot.call('robot.sound', {'tag': args.get('tag')})
         if name == 'duck_camera':
-            return {'accepted': True, 'image': None}  # 集成：mediad 抽帧
+            if self.camera is None:
+                return {'accepted': False, 'reason': '摄像头未接入'}
+            try:
+                image = await self.camera()
+                return {'accepted': True, 'image': image}
+            except Exception as error:
+                return {'accepted': False, 'reason': f'摄像头取图失败：{error}'[:200]}
         if not is_motion_tool(name):
             return {'accepted': False, 'reason': f'未知工具 {name}'}
 
-        # 0) 避障反射最高优先：障碍/落差 → 否决运动（手柄/语音一切源都让位）。
-        if self.avoidance is not None:
+        # 0) 避障反射最高优先：障碍/落差 → 否决「移动」类（move/step/spin/start_walk）。
+        # 站/坐/卸力是姿态变化不位移，不被避障否决（否则被围住时连站都站不了）。
+        if self.avoidance is not None and name in ('duck_move', 'duck_step', 'duck_spin', 'duck_start_walk'):
             decision = self.avoidance()
             if decision.get('action') != 'clear':
                 return {'accepted': False, 'avoided': True, 'reason': decision.get('reason') or '避障反射否决运动'}
@@ -287,10 +295,17 @@ class ToolExecutor:
     async def _move_pulse(self, name, args):
         """速度脉冲：按 seconds 周期发 robot.move，期间复查策略仍在跑，结束 robot.stop（照 Studio duck_move）。"""
         vx, vy, vyaw = self._velocity(name, args)
-        seconds = float(args.get('seconds', 1.0))
+        seconds = max(3.0, min(10.0, float(args.get('seconds', 5.0))))  # 默认 5 秒，下限 3 防太短
         pulses = max(1, int(round(seconds / self.poll)))
         try:
             for _ in range(pulses):
+                # 运动途中也检查避障（最高优先）：障碍/落差出现立即停，不被下一发 move 覆盖。
+                if self.avoidance is not None:
+                    decision = self.avoidance()
+                    if decision.get('action') != 'clear':
+                        await self.robot.call('robot.stop', {})
+                        return {'accepted': False, 'avoided': True,
+                                'reason': decision.get('reason') or '避障反射中断行走'}
                 bus = await self._bus()
                 if bus.get('policy_motion_enabled', bus.get('policy_enabled')) is not True:
                     return {'accepted': False, 'reason': '行走策略已关闭，动作已取消'}
@@ -313,7 +328,14 @@ class ToolExecutor:
         if name == 'duck_spin':
             w = 0.5
             return (0, 0, w) if args.get('direction') == 'left' else (0, 0, -w)
-        return (args.get('vx', 0), args.get('vy', 0), args.get('vyaw', 0))
+        vx = args.get('vx', 0)
+        vy = args.get('vy', 0)
+        vyaw = args.get('vyaw', 0)
+        # 明显转向值 → 纯转：屏蔽模型误加的前进分量（「向右转」曾被给 vx=0.15+vyaw-0.6 导致边转边走）。
+        if abs(vyaw) >= 0.3:
+            vx = 0
+            vy = 0
+        return (vx, vy, vyaw)
 
     async def _relax(self):
         """卸力：发 robot.relax 后回读扭矩真关才算成功（红线：只认回读）。"""
@@ -356,9 +378,9 @@ def tool_schemas():
         fn('duck_stand', '站起来。上电卸力或策略未开也可调用，自动形成站姿并等站稳、开启策略；已站立则不重复动作。', {}, []),
         fn('duck_sit', '坐下。站着且策略在跑时切换坐姿并等坐稳。', {}, []),
         fn('duck_start_walk', '开始走：开启走路策略，等同中控「开始走」按钮，会自动站起并切到走路模型，但不发送前进速度。', {}, []),
-        fn('duck_move', '短时行走或转向。vx 前进、vy 左移、vyaw 左转（负为右转），到时自动停止。自动检查站姿、切走路模型并开启策略后执行，上电态可直接调用。',
-           {'vx': _num(-.15, .15), 'vy': _num(-.1, .1), 'vyaw': _num(-.6, .6), 'seconds': _num(.2, 3)}, ['vx', 'vy', 'vyaw', 'seconds']),
-        fn('duck_step', '走一小步：向指定方向推到底保持约 1 秒再回中。用户说「往前走一步/走一小步」时优先用此工具。',
+        fn('duck_move', '行走或转向。用户每次说「前进/后退/左转/右转」都必须重新调用本工具并执行，不要因为之前有过避障提示就不调用、不要只口头回应。seconds 默认给 5，用户要持续走就给到 8~10，宁长勿短。',
+           {'vx': _num(-.15, .15), 'vy': _num(-.1, .1), 'vyaw': _num(-.6, .6), 'seconds': _num(.2, 10)}, ['vx']),
+        fn('duck_step', '走一小步：向指定方向推到底保持约 1 秒再回中。仅当用户明确说「走一步/走一小步」时用；持续「前进/左转/右转」请用 duck_move 并给足 seconds。',
            {'direction': {'type': 'string', 'enum': ['forward', 'backward', 'left', 'right', 'turn_left', 'turn_right']}}, ['direction']),
         fn('duck_spin', '原地转完整一圈 360 度，到达后自动停止。转圈用此工具，不要用 duck_move 猜时间。',
            {'direction': {'type': 'string', 'enum': ['left', 'right']}}, ['direction']),
@@ -369,4 +391,5 @@ def tool_schemas():
            {'tag': {'type': 'string', 'enum': SOUNDS}}, ['tag']),
         fn('duck_relax', '卸力（放松电机），会回读确认扭矩真关。', {}, []),
         fn('duck_shutdown', '关机。软件更新/标定中会被拒绝；由主程序编排坐→卸力→断电。', {}, []),
+        fn('duck_camera', '获取摄像头当前画面。用户问「前面是什么/看看周围/识别一下」等需要视觉判断时调用，系统把实时图片传给模型。', {}, []),
     ]

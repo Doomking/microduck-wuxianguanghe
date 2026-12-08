@@ -20,6 +20,10 @@ sys.path.insert(0, os.environ.get('ASR_DEPS', '/opt/microduck/resources/asr-deps
 from duck_voice import load_config, session_update, audio_append, tool_result_item, route_response, pad_active
 from voice_tools import ToolExecutor, tool_schemas
 from voice_denoise import denoise_command, denoise_available
+from voice_camera import capture_frame
+from voice_avoid import AvoidanceSupervisor
+from voice_tof import tof_frames
+from voice_gate import VoiceActivityGate
 
 CAPTURE_DEV = os.environ.get('ECHO_CAPTURE', 'plughw:CARD=aic3104,DEV=0')
 PLAYBACK_DEV = os.environ.get('ECHO_PLAYBACK', 'plughw:CARD=aic3104,DEV=0')
@@ -107,12 +111,18 @@ def set_capture_gain(value=60):
      codec 复位/alsa-restore 可能把 HPF 关回 Disabled，故每次启动强制启用，不依赖保存状态。
     增益过高（如 +20dB 以上近讲）会削顶，60 配合 HPF 与降噪 gain-control 电平合适。
     """
+    def _cset(name, val):
+        subprocess.run(['amixer', '-c', 'aic3104', 'cset', f'name={name}', val],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
     try:
+        # 路由固化：默认板载 Mic3R（已验证识别可靠），不依赖排查时遗留的手动 mixer 状态。
+        # 外接 J2/J9 有 40Hz 电气干扰会损坏识别，待硬件治本后再启用。
+        _cset('Right PGA Mixer Mic3R Switch', 'on')
+        _cset('Right PGA Mixer Line1R Switch', 'off')
+        _cset('Right PGA Mixer Line1L Switch', 'off')
         # ADC HPF：1 = 0.0045xFs，滤直流＋低频 hum（之前 Disabled 是「突然不响应」的根因）。
-        subprocess.run(['amixer', '-c', 'aic3104', 'cset', 'name=ADC HPF Cut-off', '1,1'],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-        subprocess.run(['amixer', '-c', 'aic3104', 'cset', 'name=PGA Capture Volume', f'{value},{value}'],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        _cset('ADC HPF Cut-off', '1,1')
+        _cset('PGA Capture Volume', f'{value},{value}')
     except Exception:
         pass  # 无声卡/控件时不致命，沿用当前电平
 
@@ -189,6 +199,10 @@ class WakeGate:
             from vosk import Model, KaldiRecognizer
             self.rec = KaldiRecognizer(Model(model_path), IN_RATE, wake_grammar(word))
 
+    def listens_for_speech(self, audio, timeout=60):
+        # 与 VoiceActivityGate 同名统一；唤醒词在语义上是「特定人声」。
+        return self.listens_for_wake(audio, timeout)
+
     def listens_for_wake(self, audio: AlsaIO, timeout=60):
         deadline = time.monotonic() + timeout
         gen = audio.capture_stream()
@@ -225,8 +239,16 @@ def run_daemon(config_path):
     print('[duck-voice] 降噪:', denoise_level if denoise else 'off(原始)', flush=True)
     audio = AlsaIO(denoise=denoise)
     robot = RobotClient()
-    executor = ToolExecutor(robot)
-    wake = WakeGate(config.get('wake_word', '鸭鸭'), config.get('wake_sensitivity', 0.6)) if config.get('wake_enabled', True) else None
+    # 避障监督：后台订阅 ToF，障碍/落差主动 robot.stop＋否决新运动命令（纯本地、断网可用）。
+    tof_state = {'zones': []}
+    supervisor = AvoidanceSupervisor(robot, lambda: (tof_state['zones'], None))
+    executor = ToolExecutor(robot, camera=capture_frame, avoidance=lambda: supervisor.last_decision)
+    gate_mode = config.get('gate', 'vad')  # none=云端常听; vad=人声门控(省额度); wake=本地唤醒词
+    wake = None
+    if gate_mode == 'wake' and config.get('wake_enabled', True):
+        wake = WakeGate(config.get('wake_word', '鸭鸭'), config.get('wake_sensitivity', 0.6))
+    elif gate_mode == 'vad':
+        wake = VoiceActivityGate()  # 只判有人声，不识别内容
     tools = tool_schemas()  # 完整工具 schema：模型据此知道上电态可直接站起/启策略/走
 
     async def session_once():
@@ -292,11 +314,37 @@ def run_daemon(config_path):
             cap_thread.join(timeout=4)
             await client.close()
 
+    async def tof_reader():
+        while True:
+            try:
+                async for zones in tof_frames():
+                    tof_state['zones'] = zones
+            except Exception:
+                tof_state['zones'] = []  # 断开清帧，避免拿旧距离误判
+                await asyncio.sleep(1)   # tofd 重连
+
+    last_avoid = None
+    async def avoidance_loop():
+        nonlocal last_avoid
+        while True:
+            try:
+                decision = await supervisor.tick()
+                key = (decision.get('action'), decision.get('reason'))
+                if key != last_avoid:
+                    print('[duck-voice] 避障:', decision.get('action'), decision.get('reason'), flush=True)
+                    last_avoid = key
+            except Exception:
+                pass
+            await asyncio.sleep(0.1)
+
     async def main():
+        asyncio.create_task(tof_reader())      # 避障 ToF 订阅
+        asyncio.create_task(avoidance_loop())  # 避障监督反射
         while True:
             if wake:
-                print('[duck-voice] 等待唤醒词:', config.get('wake_word'), flush=True)
-                if not wake.listens_for_wake(audio):
+                print('[duck-voice] 等待人声/唤醒 (gate=%s)…' % gate_mode, flush=True)
+                # 唤醒监听放线程，避免阻塞事件循环（避障/ToF 后台任务仍需运行）。
+                if not await asyncio.to_thread(wake.listens_for_speech, audio):
                     continue
             print('[duck-voice] 唤醒， opening session', flush=True)
             try:

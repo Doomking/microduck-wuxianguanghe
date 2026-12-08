@@ -45,7 +45,8 @@ class SessionSim(unittest.IsolatedAsyncioTestCase):
         self.assertIn('session.update', self.mock.types())
         upd = [e for e in self.mock.received if e['type'] == 'session.update'][0]
         self.assertEqual(upd['session']['voice'], 'Tina')
-        self.assertEqual(upd['session']['instructions'], 'hi')
+        self.assertTrue(upd['session']['instructions'].startswith('hi'))
+        self.assertIn('运动指令硬规则', upd['session']['instructions'])
         self.assertEqual(upd['session']['turn_detection'], {'type': 'server_vad', 'threshold': 0.0, 'silence_duration_ms': 600})
         await s.client.close()
 

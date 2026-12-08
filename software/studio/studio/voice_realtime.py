@@ -25,16 +25,17 @@ QWEN_WSS = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime'
 # 协议方言枚举：特定预填（千问）＋通用兼容＋豆包 RTC。
 PROVIDERS = ('qwen_omni_realtime', 'openai_realtime_compatible', 'doubao_seeduplex')
 MODES = ('vad', 'manual')  # vad=服务端断句连续对话；manual=客户端按键提交
+GATES = ('vad', 'wake', 'none')  # 云端会话门控：vad=本地人声检测(默认)；wake=本地唤醒词；none=常听
 DENOISE_LEVELS = ('off', 'low', 'moderate', 'high', 'very-high')  # 麦克风降噪档（风扇/环境噪声）
 # 一条连接的全部可配字段（id/revision 为内部字段，另计）。
 FIELDS = {'name', 'provider', 'base_url', 'model', 'auth_mode', 'api_key',
           'system_prompt', 'voice', 'mode', 'wake_enabled', 'wake_word',
-          'wake_sensitivity', 'idle_close_s', 'pad_active_window_s', 'fixed_phrase', 'denoise'}
+          'wake_sensitivity', 'idle_close_s', 'pad_active_window_s', 'fixed_phrase', 'denoise', 'gate'}
 # 新建连接的默认值：默认千问预填、VAD 连续、本地唤醒开、运动固定短语开。
 DEFAULTS = {'provider': 'qwen_omni_realtime', 'auth_mode': 'bearer', 'mode': 'vad',
             'voice': 'Tina', 'system_prompt': '', 'wake_enabled': True, 'wake_word': '鸭鸭',
             'wake_sensitivity': 0.6, 'idle_close_s': 30, 'pad_active_window_s': 1.0,
-            'fixed_phrase': True, 'denoise': 'high'}
+            'fixed_phrase': True, 'denoise': 'high', 'gate': 'vad'}
 
 
 class VoiceError(ValueError):
@@ -171,6 +172,9 @@ class VoiceRealtime:
         dialog = value.get('mode', DEFAULTS['mode'])
         if dialog not in MODES:
             raise VoiceError('validation', '对话模式须为 vad 或 manual')
+        gate = value.get('gate', DEFAULTS['gate'])
+        if gate not in GATES:
+            raise VoiceError('validation', '会话门控须为 vad/wake/none')
         denoise = value.get('denoise', DEFAULTS['denoise'])
         if denoise not in DENOISE_LEVELS:
             raise VoiceError('validation', '降噪档须为 off/low/moderate/high/very-high')
@@ -186,7 +190,8 @@ class VoiceRealtime:
                 'idle_close_s': number(value.get('idle_close_s', DEFAULTS['idle_close_s']), 5, 600, '空闲关闭秒数'),
                 'pad_active_window_s': number(value.get('pad_active_window_s', DEFAULTS['pad_active_window_s']), 0.2, 5.0, '手柄活跃窗口'),
                 'fixed_phrase': boolean(value.get('fixed_phrase', DEFAULTS['fixed_phrase']), '固定短语开关'),
-                'denoise': denoise}
+                'denoise': denoise,
+                'gate': gate}
 
     @staticmethod
     def redact(value, state):

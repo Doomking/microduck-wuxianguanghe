@@ -6,11 +6,12 @@
 import time
 
 # 默认分区：VL53L5CX 8×8=64 区，按安装朝向可配。前左/前中/前右＋地面（落差）。
+# 实测朝向：障碍物（手）落在 8×8 网格的第 7 列（11~36mm），即传感器正前方。
+# 因此正前方区域 = 第 7 列；地面分区在未实测确认前往下，不启用（避免误判）。
+# 实测朝向：正前方 = 第 0 列（手放正前方时该列距离从背景 ~588mm 显著变小）；
+# 第 7 列 2~25mm 是传感器自身盲区遮挡，须忽略（<30mm 视为无效）。
 DEFAULT_LAYOUT = {
-    'left': [0, 1, 8, 9],
-    'center': [2, 3, 4, 5, 10, 11, 12, 13],
-    'right': [6, 7, 14, 15],
-    'ground': list(range(48, 64)),
+    'front': [0, 8, 16, 24, 32, 40, 48, 56],
 }
 
 
@@ -24,46 +25,27 @@ def _min_region(zones, indices):
 class AvoidanceReflex:
     """把 ToF 分区距离＋NPU 检测归一成避障决策。
 
-    near_mm：前向近距障碍阈值；cliff_mm：地面落差阈值（地面距离超此值视为悬空）。
-    返回 {'action': 'clear'|'stop'|'steer_left'|'steer_right', 'reason', 'source'}。
+    near_mm：正前方近距障碍阈值（默认 60mm≈6cm，只看正前方中心）；
+    cliff_mm：地面落差阈值（地面距离超此值视为悬空，防摔）。
+    返回 {'action': 'clear'|'stop', 'reason', 'source'}。
     """
-    def __init__(self, near_mm=300, cliff_mm=600, layout=None):
+    def __init__(self, near_mm=60, cliff_mm=600, layout=None):
         self.near_mm = near_mm
-        self.cliff_mm = cliff_mm
+        self.cliff_mm = cliff_mm  # 保留参数兼容；地面分区未启用
         self.layout = layout or DEFAULT_LAYOUT
 
     def decide(self, zones, detections=None):
         zones = zones or []
-        left = _min_region(zones, self.layout['left'])
-        center = _min_region(zones, self.layout['center'])
-        right = _min_region(zones, self.layout['right'])
-        ground = _min_region(zones, self.layout['ground'])
+        front = _min_region(zones, self.layout['front'])  # 只看正前方（实测第 7 列）
 
-        # 1) 落差最高优先：地面区距离突然变大 → 停（防摔）。
-        if ground is not None and ground > self.cliff_mm:
-            return {'action': 'stop', 'reason': '前方落差', 'source': 'tof'}
-
-        # 2) NPU 视觉中心障碍（置信度达标）→ 停，补充 ToF 盲区。
+        # NPU 视觉中心障碍（置信度达标）→ 停，补充 ToF 盲区。
         for d in (detections or []):
             if d.get('region') == 'center' and d.get('confidence', 0) >= 0.5:
                 return {'action': 'stop', 'reason': '视觉检测到前方障碍', 'source': 'npu'}
 
-        blocked = lambda v: v is not None and v < self.near_mm
-        # 3) 前中障碍：往较空旷一侧转向；两侧都近 → 停。
-        if blocked(center):
-            l = left if left is not None else float('inf')
-            r = right if right is not None else float('inf')
-            if l < self.near_mm and r < self.near_mm:
-                return {'action': 'stop', 'reason': '前方障碍，两侧均近', 'source': 'tof'}
-            return {'action': 'steer_left' if l >= r else 'steer_right',
-                    'reason': '前方障碍，向空旷侧避', 'source': 'tof'}
-        # 4) 单侧障碍：向另一侧避；两侧都近 → 停。
-        if blocked(left) and blocked(right):
-            return {'action': 'stop', 'reason': '两侧障碍', 'source': 'tof'}
-        if blocked(left):
-            return {'action': 'steer_right', 'reason': '左侧障碍', 'source': 'tof'}
-        if blocked(right):
-            return {'action': 'steer_left', 'reason': '右侧障碍', 'source': 'tof'}
+        # 只看正前方：< 6cm → 停；其余不否决。
+        if front is not None and front < self.near_mm:
+            return {'action': 'stop', 'reason': '正前方障碍', 'source': 'tof'}
         return {'action': 'clear', 'reason': None, 'source': None}
 
 
@@ -73,20 +55,35 @@ class AvoidanceSupervisor:
     sensors：可调用，返回 (zones, detections)。robot：async call 接口。
     转向建议由决策携带，供运动规划用；安全默认先停。
     """
-    def __init__(self, robot, sensors, reflex=None, clock=time.monotonic):
+    def __init__(self, robot, sensors, reflex=None, clock=time.monotonic, confirm=3):
         self.robot = robot
         self.sensors = sensors
         self.reflex = reflex or AvoidanceReflex()
         self.clock = clock
+        self.confirm = confirm  # 连续 N 帧同一判定才切换，防 ToF 帧抖动误停/误放
+        self._pending = 'clear'
+        self._count = 0
         self.last_action = 'clear'
+        self.last_decision = {'action': 'clear'}  # 供 executor.avoidance 否决新运动命令
         self.stops = 0
 
     async def tick(self):
         zones, detections = self.sensors()
-        decision = self.reflex.decide(zones, detections)
+        raw = self.reflex.decide(zones, detections)['action']
+        # 滞後：连续 confirm 帧同一动作才认定（过滤 ToF 单帧抖动）。
+        if raw == self._pending:
+            self._count += 1
+        else:
+            self._pending = raw
+            self._count = 1
+        if self._count < self.confirm:
+            return self.last_decision
+        decision = {'action': raw, 'reason': '正前方障碍' if raw == 'stop' else None,
+                    'source': 'tof' if raw == 'stop' else None}
         # 仅在「由安全转危险」的跳变发一次 stop，避免持续刷屏。
         if decision['action'] != 'clear' and self.last_action == 'clear':
             await self.robot.call('robot.stop', {})
             self.stops += 1
         self.last_action = decision['action']
+        self.last_decision = decision
         return decision
