@@ -14,3 +14,7 @@ AI 遇错先查本表，再进源文档；新坑解决后加行。
 | 8 | 校准差 ~180° | 方向 ± 反或舵盘装半圈 | 先核 ±（扭矩关掰一点看 3D 同向）再校 | `tools/servo-web/README.md` |
 | 9 | 镜像 SHA256 不符 | 下载损坏或拿错文件 | 重下对应主板镜像并校验；不符的旧文件勿用 | README「按主板下载镜像」 |
 | 10 | Studio 退出后舵机仍保持 | 设计如此（退出不卸力） | 舵机页接管总线后卸力；见 `servo-session.json` 提示条 | `software/studio/README.md` |
+| 11 | 端到端语音完全不响应、云端只 `session updated` 无任何 `speech_started` | **ADC HPF Cut-off=Disabled**，咪头直流偏置（实测~12000）饱和输入级淹没人声；codec 复位/alsa-restore 会关回 HPF | 启用 ADC HPF（`amixer cset name='ADC HPF Cut-off' 1,1`）＋合适增益；duck-voice 启动已固化（`set_capture_gain`）。麦克风/云端/电池均正常时优先查此项 | `software/duck-voice/voice_runtime.py`、`踩坑记录.md` |
+| 12 | 外接咪头能触发云端但**转写为空**、模型瞎聊不执行动作 | 外接 J2/J9 那路 40Hz 电气干扰（接地环路/电源纹波串入咪头线）损坏语音，webrtcdsp 降噪救不回 | 硬件查接地/屏蔽/咪头偏置滤波，或换 USB 麦/新咪头；**板载 Mic3R 清晰可用**。诊断：录音频频谱看 40Hz 谐波、空输入对照 | `调试记录.md`、`software/duck-voice/voice_denoise.py` |
+| 13 | **动作指令偶尔失效**（对话正常，运动有时不执行） | 待查：①转写偶尔不清→模型没听懂运动意图改聊天；②VAD 提前断句截断指令；③模型偶尔不调工具；④守卫拒绝（模式/扭矩/手柄/避障） | 看日志 `用户说:`（转写是否完整正确）＋`tool:`（是否调用、accepted/reason）＋`function_call_arguments.done`（模型有没有调工具）定位是哪一环 | `software/duck-voice/voice_runtime.py`、`voice_tools.py` |
+| 14 | 会话超时重开后采不到声、`arecord`/`gst-launch` 进程累积 | 采集线程跨会话泄漏，旧 arecord 独占麦克风后续会话打不开 | 已修：会话关闭 `stop_capture()` 终止 arecord/降噪＋线程退出（`voice_runtime.py`） | commit 见 `调试记录.md` |

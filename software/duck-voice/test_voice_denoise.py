@@ -66,6 +66,19 @@ class AlsaDenoiseCaptureTests(unittest.TestCase):
         self.assertIs(popen.call_args_list[1][1]['stdin'], arecord.stdout)  # cleaner 接 arecord 输出
         self.assertTrue(arecord.terminated and cleaner.terminated)
 
+    def test_stop_capture_terminates_procs(self):
+        # 会话关闭 stop_capture：置停止标志＋终止 arecord/降噪，防跨会话泄漏占麦。
+        arecord = FakeProc(b'')
+        cleaner = FakeProc(b'\x01\x00\x02\x00')
+        with mock.patch.object(vr.subprocess, 'Popen', side_effect=[arecord, cleaner]):
+            audio = vr.AlsaIO(denoise=vd.denoise_command())
+            gen = audio.capture_stream()
+            next(gen)
+            audio.stop_capture()
+            self.assertTrue(audio._stop)
+            self.assertTrue(arecord.terminated and cleaner.terminated)
+            gen.close()
+
     def test_raw_extracts_right_channel(self):
         # 无降噪：立体声帧抽右声道（每 4 字节取后 2）。
         stereo = b'\x00\x00\x01\x00\x00\x00\x02\x00'  # 左0 右1, 左0 右2

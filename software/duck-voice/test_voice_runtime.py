@@ -12,14 +12,15 @@ import voice_runtime as vr
 
 
 class CaptureGainTests(unittest.TestCase):
-    def test_sets_pga_to_clean_level(self):
-        # 默认 0dB：调用 amixer 把 PGA Capture Volume 设 0,0，避免 duck-echo 拉高增益削顶。
+    def test_enables_hpf_and_sets_gain(self):
+        # 核心：启用 ADC HPF 去直流（根因修复）＋默认增益 60。两次 amixer 调用。
         with mock.patch.object(vr.subprocess, 'run') as run:
             vr.set_capture_gain()
-            args = run.call_args[0][0]
-            self.assertEqual(args[:4], ['amixer', '-c', 'aic3104', 'cset'])
-            self.assertIn('name=PGA Capture Volume', args)
-            self.assertEqual(args[-1], '0,0')
+            calls = [c[0][0] for c in run.call_args_list]
+            hpf = next(a for a in calls if 'name=ADC HPF Cut-off' in a)
+            self.assertEqual(hpf[-1], '1,1')  # 0.0045xFs，滤直流
+            gain = next(a for a in calls if 'name=PGA Capture Volume' in a)
+            self.assertEqual(gain[-1], '60,60')
 
     def test_custom_gain_value(self):
         with mock.patch.object(vr.subprocess, 'run') as run:

@@ -36,38 +36,54 @@ class AlsaIO:
     """
     def __init__(self, denoise=None):
         self.denoise = denoise
+        self._procs = []      # 当前采集进程（arecord＋降噪），stop_capture 终止它们
+        self._stop = False
+
+    def _terminate(self):
+        for p in self._procs:  # 先停降噪再停 arecord，避免泄漏占麦
+            try:
+                p.terminate()
+                p.wait(timeout=3)
+            except Exception:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+        self._procs = []
+
+    def stop_capture(self):
+        """会话关闭时调用：终止 arecord/降噪→阻塞 read 返回 EOF→采集线程退出，防跨会话泄漏占麦。"""
+        self._stop = True
+        self._terminate()
 
     def capture_stream(self):
+        self._stop = False
         proc = subprocess.Popen(['arecord', '-q', '-D', CAPTURE_DEV, '-t', 'raw',
                                  '-f', 'S16_LE', '-c', '2', '-r', str(IN_RATE)],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         cleaner = None
+        self._procs = [proc]
         try:
             if self.denoise:
                 cleaner = subprocess.Popen(self.denoise, stdin=proc.stdout,
                                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                self._procs.append(cleaner)
                 proc.stdout.close()  # 让降噪进程独占 arecord 输出
-                while True:
-                    block = cleaner.stdout.read(4096)  # 降噪后单声道
+                src = cleaner.stdout
+                while not self._stop:
+                    block = src.read(4096)  # 降噪后单声道
                     if not block:
                         break
                     yield block
             else:
-                while True:
+                while not self._stop:
                     block = proc.stdout.read(4096)  # 立体声帧
                     if not block:
                         break
                     mono = b''.join(block[i + 2:i + 4] for i in range(0, len(block) - 3, 4))
                     yield mono
         finally:
-            for p in (cleaner, proc):  # 先停降噪再停 arecord，避免泄漏占麦
-                if p is None:
-                    continue
-                p.terminate()
-                try:
-                    p.wait(timeout=3)
-                except Exception:
-                    p.kill()
+            self._terminate()
 
     def play(self, pcm_mono, rate=OUT_RATE):
         # 单声道→立体声（每样本重复到 L/R）
@@ -83,13 +99,18 @@ class AlsaIO:
             proc.kill()
 
 
-def set_capture_gain(value=0):
-    """启动时把麦克风 PGA 采集增益设到干净电平（默认 0dB）。
+def set_capture_gain(value=60):
+    """启动时配置麦克风采集：启用 ADC HPF（关键）＋设 PGA 增益（默认 60≈30dB）。
 
-    真机教训：duck-echo 等会把 'PGA Capture Volume' 拉到 +20dB（40,40），导致采集削顶
-    （峰值 32767/RMS 28738），音频变方波、服务端 VAD 识别不出语音。设回 0,0 峰值约 16000 干净。
+    真机教训（核心根因）：ADC HPF Cut-off 若为 Disabled，外接/板载咪头的直流偏置（实测约 12000）
+    会饱和输入级、淹没人声，云端 VAD 永远不触发；启用 HPF（0.0045xFs）滤掉直流后语音立刻清晰。
+     codec 复位/alsa-restore 可能把 HPF 关回 Disabled，故每次启动强制启用，不依赖保存状态。
+    增益过高（如 +20dB 以上近讲）会削顶，60 配合 HPF 与降噪 gain-control 电平合适。
     """
     try:
+        # ADC HPF：1 = 0.0045xFs，滤直流＋低频 hum（之前 Disabled 是「突然不响应」的根因）。
+        subprocess.run(['amixer', '-c', 'aic3104', 'cset', 'name=ADC HPF Cut-off', '1,1'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
         subprocess.run(['amixer', '-c', 'aic3104', 'cset', 'name=PGA Capture Volume', f'{value},{value}'],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
     except Exception:
@@ -194,7 +215,7 @@ def run_daemon(config_path):
     import asyncio
     import websockets
     from voice_client import RealtimeClient, VoiceSession
-    set_capture_gain(int(os.environ.get('DUCK_VOICE_CAPTURE_GAIN', '0')))  # 防削顶，保证 VAD 可识别
+    set_capture_gain(int(os.environ.get('DUCK_VOICE_CAPTURE_GAIN', '60')))  # 启用 ADC HPF 去直流＋合适增益，保证 VAD 可识别
     set_playback_volume(int(os.environ.get('DUCK_VOICE_PLAY_DAC', '90')), int(os.environ.get('DUCK_VOICE_PLAY_HP', '4')))  # 舒适输出音量
     # 降噪：风扇/环境噪声会淹没原始麦克风致云端 VAD 失效；对齐 duck-echo 加 webrtcdsp。
     # 配置 denoise=off 或系统无 webrtcdsp 时回退原始采集。
@@ -219,10 +240,14 @@ def run_daemon(config_path):
         # 上行麦克风：采集放线程（阻塞读），经队列喂 async pump，避免占死事件循环饿死 recv。
         queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
+        capture_stop = threading.Event()
         def capture_thread():
             for mono in audio.capture_stream():
+                if capture_stop.is_set():
+                    break
                 loop.call_soon_threadsafe(queue.put_nowait, mono)
-        threading.Thread(target=capture_thread, daemon=True).start()
+        cap_thread = threading.Thread(target=capture_thread, daemon=True)
+        cap_thread.start()
         # 半双工回声抑制：播放模型音频期间静音上行，避免鸭子听到自己的喇叭声自激循环。
         mute_until = 0.0
         async def pump():
@@ -242,6 +267,10 @@ def run_daemon(config_path):
                 last = time.monotonic()
                 if ev.get('type') != 'response.audio.delta':
                     print('[duck-voice] ev:', ev.get('type'), flush=True)
+                if ev.get('type') == 'conversation.item.input_audio_transcription.completed':
+                    print('[duck-voice] 用户说:', ev.get('transcript'), flush=True)
+                if ev.get('type') == 'response.audio_transcript.done':
+                    print('[duck-voice] 鸭子答:', ev.get('transcript'), flush=True)
                 action = await vs.handle_event(ev)
                 if ev.get('type') == 'response.function_call_arguments.done':
                     print('[duck-voice] tool:', ev.get('name'), '->', action.get('result'), flush=True)
@@ -258,6 +287,9 @@ def run_daemon(config_path):
             pass
         finally:
             pump_task.cancel()
+            capture_stop.set()
+            audio.stop_capture()  # 终止 arecord/降噪→采集线程退出，防跨会话泄漏独占麦克风
+            cap_thread.join(timeout=4)
             await client.close()
 
     async def main():
