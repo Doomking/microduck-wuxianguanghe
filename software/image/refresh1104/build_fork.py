@@ -108,7 +108,8 @@ def verify_fork(root, prepare, version, manifest, upstream_pub):
     require('--commissioning' in (root / 'etc/systemd/system/robotd.service.d/zzzz-zz-microduck-commissioning.conf').read_text(),
             'missing commissioning configuration')
     require((root / 'etc/systemd/system/duck-voice.service').is_file(), 'duck-voice service unit missing')
-    require((root / 'etc/systemd/system/multi-user.target.wants/duck-voice.service').exists(), 'duck-voice not enabled')
+    require((root / 'etc/systemd/system/microduck-voice-arbiter.service').is_file(), 'arbiter service unit missing')
+    require((root / 'etc/systemd/system/multi-user.target.wants/microduck-voice-arbiter.service').exists(), 'arbiter not enabled')
     # fork 信任库须为 fork 公钥（不再要求上游 controller_bundle 哈希，fork 包可能只加 duck-voice）。
     return len(meta['files'])
 
@@ -134,17 +135,18 @@ def build_fork(base, package, prepare, version, out, work, fork_pub, image_tag):
         shutil.copyfile(root / 'etc/microduck-updater/trusted_keys/release.pub', upstream_pub)
     with mounted(raw, root, readonly=False):
         manifest = install_fork(root, work, package, prepare, version, fork_pub, upstream_pub)
-        # refresh 路线不走 bootstrap install_stable，新服务单元须在此注册，否则镜像缺 duck-voice 服务。
-        unit_src = root / SUITE / 'current' / 'duck-voice' / 'duck-voice.service'
-        require(unit_src.is_file(), 'package lacks duck-voice.service')
-        unit_dst = root / 'etc/systemd/system/duck-voice.service'
-        shutil.copyfile(unit_src, unit_dst)
-        os.chmod(unit_dst, 0o644)
+        # refresh 路线不走 bootstrap install_stable，新服务单元须在此注册（语音桥＋麦克风仲裁）。
         wants = root / 'etc/systemd/system/multi-user.target.wants'
         wants.mkdir(parents=True, exist_ok=True)
-        link = wants / 'duck-voice.service'
-        if not link.exists() and not link.is_symlink():
-            link.symlink_to('../duck-voice.service')
+        for unit in ('duck-voice.service', 'microduck-voice-arbiter.service'):
+            unit_src = root / SUITE / 'current' / 'duck-voice' / unit
+            require(unit_src.is_file(), 'package lacks ' + unit)
+            unit_dst = root / 'etc/systemd/system' / unit
+            shutil.copyfile(unit_src, unit_dst)
+            os.chmod(unit_dst, 0o644)
+            link = wants / unit
+            if not link.exists() and not link.is_symlink():
+                link.symlink_to('../' + unit)
         factory = {'schema': 1, 'base_version': '1104', 'software_version': version,
                    'source_revision': manifest['source_revision'], 'base_sha256': BASE,
                    'package_sha256': package_hash, 'prepare_sha256': PREP, 'fork': 'wuxianguanghe'}
