@@ -295,6 +295,9 @@ class ToolExecutor:
     async def _move_pulse(self, name, args):
         """速度脉冲：按 seconds 周期发 robot.move，期间复查策略仍在跑，结束 robot.stop（照 Studio duck_move）。"""
         vx, vy, vyaw = self._velocity(name, args)
+        # duck_move 核心参数全部为 0（模型漏给方向）→ 默认前进，保证「前进」不掉。
+        if name == 'duck_move' and vx == 0 and vy == 0 and vyaw == 0:
+            vx = 0.15
         seconds = max(3.0, min(10.0, float(args.get('seconds', 5.0))))  # 默认 5 秒，下限 3 防太短
         pulses = max(1, int(round(seconds / self.poll)))
         try:

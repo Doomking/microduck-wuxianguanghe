@@ -9,6 +9,7 @@ import json
 import websockets
 
 from duck_voice import session_update, tool_result_item, route_response
+from motion_intent import from_text
 
 
 class RealtimeClient:
@@ -51,6 +52,8 @@ class VoiceSession:
         self.tools = tools or []
         self.fixed_enabled = config.get('fixed_phrase', True)
         self.executed = []  # 记录执行过的工具（测试/诊断）
+        self.last_user_text = ''  # 最近一句用户原话，参数兜底定方向用
+        self.tool_seen = False
 
     async def setup(self):
         """连接并发 session.update，等 session.updated 确认。"""
@@ -68,6 +71,24 @@ class VoiceSession:
         from duck_voice import audio_append
         await self.client.send(audio_append(pcm_b64))
 
+    async def _after_tool(self, call_id, name, args, result):
+        # 工具执行后统一收尾：回结果（摄像头走 input_image_buffer）→分流固定短语/让模型回复。
+        if name == 'duck_camera' and result.get('image'):
+            await self.client.send(tool_result_item(call_id, {'accepted': True}))
+            img = result['image']
+            if img.startswith('data:'):
+                img = img.split(',', 1)[1]
+            print('[voice_client] 发送图像 input_image_buffer, b64=%d字节' % len(img), flush=True)
+            await self.client.send({'type': 'input_image_buffer.append', 'image': img})
+        else:
+            await self.client.send(tool_result_item(call_id, result))
+        routing = route_response([{'name': name, 'arguments': args}], self.fixed_enabled)
+        if routing['mode'] == 'fixed' and result.get('accepted'):
+            self.play_phrase(routing['phrase'])
+            return {'action': 'fixed_phrase', 'phrase': routing['phrase'], 'result': result}
+        await self.client.send({'type': 'response.create'})
+        return {'action': 'model_response', 'result': result}
+
     async def handle_event(self, ev):
         """处理一条服务端事件，返回动作描述（供测试断言）。
 
@@ -75,14 +96,30 @@ class VoiceSession:
         音频增量：播模型音频。
         """
         t = ev.get('type')
+        if t == 'conversation.item.input_audio_transcription.completed':
+            text = ev.get('transcript')
+            if isinstance(text, str) and text.strip():
+                self.last_user_text = text.strip()
+            return {'action': 'none', 'type': t}
+        if t == 'response.created':
+            self.tool_seen = False
+            return {'action': 'none', 'type': t}
         if t == 'response.function_call_arguments.done':
+            self.tool_seen = True
             name = ev.get('name')
             try:
                 args = json.loads(ev.get('arguments') or '{}')
                 if not isinstance(args, dict):
                     args = {}
             except (ValueError, TypeError):
-                # 模型偶尔返回不完整/非法 JSON 参数：回错误结果让模型重试，不崩会话。
+                # 参数非法：本地用最近用户原话定方向直接执行，不再等模型重试（它常只说“重新来”却不调）。
+                intent = from_text(self.last_user_text)
+                if intent:
+                    name, args = intent
+                    result = await self.executor.execute(name, args)
+                    self.executed.append({'name': name, 'args': args, 'result': result, 'fallback': 'bad-args'})
+                    print('[voice_client] 本地兜底执行(参数非法):', name, args, '->', result, flush=True)
+                    return await self._after_tool(ev.get('call_id'), name, args, result)
                 result = {'accepted': False, 'reason': '工具参数解析失败，请重新调用'}
                 await self.client.send(tool_result_item(ev.get('call_id'), result))
                 await self.client.send({'type': 'response.create'})
@@ -93,25 +130,25 @@ class VoiceSession:
                 # 工具执行意外异常也不崩会话：回错误让模型解释。
                 result = {'accepted': False, 'reason': f'工具执行异常：{error}'[:200]}
             self.executed.append({'name': name, 'args': args, 'result': result})
-            if name == 'duck_camera' and result.get('image'):
-                # 图像太大不走工具结果，经 input_image_buffer.append 作模型视觉输入。
-                await self.client.send(tool_result_item(ev.get('call_id'), {'accepted': True}))
-                img = result['image']
-                if img.startswith('data:'):
-                    img = img.split(',', 1)[1]
-                print('[voice_client] 发送图像 input_image_buffer, b64=%d字节' % len(img), flush=True)
-                await self.client.send({'type': 'input_image_buffer.append', 'image': img})
-            else:
-                await self.client.send(tool_result_item(ev.get('call_id'), result))
-            routing = route_response([{'name': name, 'arguments': args}], self.fixed_enabled)
-            # 仅「确实执行成功的运动」才播固定短语；让位/被拒/非运动 → 让模型解释或自由回复。
-            if routing['mode'] == 'fixed' and result.get('accepted'):
-                # 固定短语：本地播预录 WAV，不发 response.create（抑制模型自由音频）。
-                self.play_phrase(routing['phrase'])
-                return {'action': 'fixed_phrase', 'phrase': routing['phrase'], 'result': result}
-            # 对话/非运动/让位/被拒：让模型继续生成音频（可说明让位原因）。
-            await self.client.send({'type': 'response.create'})
-            return {'action': 'model_response', 'result': result}
+            return await self._after_tool(ev.get('call_id'), name, args, result)
+        if t == 'response.done':
+            # 模型整轮说完却没调任何工具 → 本地按用户原话方向补执行（根治「说走了但没走」）。
+            if not self.tool_seen:
+                intent = from_text(self.last_user_text)
+                if intent:
+                    name, args = intent
+                    try:
+                        result = await self.executor.execute(name, args)
+                    except Exception as error:
+                        result = {'accepted': False, 'reason': f'工具执行异常：{error}'[:200]}
+                    self.executed.append({'name': name, 'args': args, 'result': result, 'fallback': 'no-tool'})
+                    print('[voice_client] 本地兜底执行(模型未调工具):', name, args, '->', result, flush=True)
+                    routing = route_response([{'name': name, 'arguments': args}], self.fixed_enabled)
+                    if routing['mode'] == 'fixed' and result.get('accepted'):
+                        self.play_phrase(routing['phrase'])
+                        return {'action': 'fixed_phrase', 'phrase': routing['phrase'], 'result': result}
+                    return {'action': 'model_response', 'result': result}
+            return {'action': 'none', 'type': t}
         if t == 'response.audio.delta':
             self.play_audio(ev.get('delta'))
             return {'action': 'play_audio'}

@@ -66,6 +66,30 @@ class SessionSim(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('response.create', self.mock.types())        # 没让模型发声
         await s.client.close()
 
+    async def test_bad_move_args_falls_back_to_text_intent(self):
+        # 参数解析失败但最近原话是「前进」→ 本地兜底直接执行 duck_move，不再让模型重试。
+        s = self.make_session()
+        await s.setup()
+        s.last_user_text = '前进'
+        ev = {'type': 'response.function_call_arguments.done', 'name': 'duck_move',
+              'call_id': 'c1', 'arguments': '{bad'}
+        action = await s.handle_event(ev)
+        self.assertIn(action['action'], ('fixed_phrase', 'model_response'))
+        self.assertTrue(action['result']['accepted'])
+        self.assertIn('robot.move', self.robot.methods())
+        await s.client.close()
+
+    async def test_no_tool_response_done_executes_intent(self):
+        # 模型整轮没调工具，response.done 时按原话「前进」本地执行。
+        s = self.make_session()
+        await s.setup()
+        s.last_user_text = '前进'
+        action = await s.handle_event({'type': 'response.done'})
+        self.assertIn(action['action'], ('fixed_phrase', 'model_response'))
+        self.assertTrue(action['result']['accepted'])
+        self.assertIn('robot.move', self.robot.methods())
+        await s.client.close()
+
     async def test_bad_tool_arguments_does_not_crash(self):
         # 模型返回非法 JSON 参数 → 回错误结果让模型重试，不崩会话、不动电机。
         s = self.make_session()
