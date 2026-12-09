@@ -92,10 +92,34 @@ class HandleImageTests(unittest.IsolatedAsyncioTestCase):
               'call_id': 'c1', 'arguments': '{}'}
         action = await vs.handle_event(ev)
         types = [e['type'] for e in sent]
-        self.assertIn('input_image_buffer.append', types)
-        img_ev = next(e for e in sent if e['type'] == 'input_image_buffer.append')
-        self.assertEqual(img_ev['image'], 'AAAA')  # 去掉 data URL 前缀
+        # 当前帧必须作为本轮的 conversation item 送进去；buffer.append 会串到下一轮（认错人的根因）
+        self.assertNotIn('input_image_buffer.append', types)
+        self.assertIn('conversation.item.create', types)
+        img_ev = next(e for e in sent if e['type'] == 'conversation.item.create'
+                      and e['item'].get('content'))
+        content = img_ev['item']['content']
+        self.assertEqual(img_ev['item']['role'], 'user')
+        self.assertEqual(content[0]['type'], 'input_text')
+        self.assertEqual(content[1]['type'], 'input_image')
+        self.assertEqual(content[1]['image_url'], 'data:image/png;base64,AAAA')  # 保留完整 data URL
         self.assertIn('response.create', types)
+        # 图像 item 必须在 response.create 之前，否则这一轮又看不到新帧
+        self.assertLess(types.index('conversation.item.create'), types.index('response.create'))
+
+    async def test_raw_base64_gets_jpeg_prefix(self):
+        sent = []
+        class FakeClient:
+            async def send(self, ev):
+                sent.append(ev)
+        async def cam():
+            return 'AAAA'  # 裸 b64，无 data URL 前缀
+        ex = ToolExecutor(FakeRobot(), camera=cam)
+        vs = VoiceSession(FakeClient(), ex, {'fixed_phrase': True}, lambda x: None, lambda x: None)
+        ev = {'type': 'response.function_call_arguments.done', 'name': 'duck_camera',
+              'call_id': 'c2', 'arguments': '{}'}
+        await vs.handle_event(ev)
+        img_ev = next(e for e in sent if e['type'] == 'conversation.item.create' and e['item'].get('content'))
+        self.assertEqual(img_ev['item']['content'][1]['image_url'], 'data:image/jpeg;base64,AAAA')
 
 
 if __name__ == '__main__':

@@ -8,7 +8,7 @@ import json
 
 import websockets
 
-from duck_voice import session_update, tool_result_item, route_response
+from duck_voice import session_update, tool_result_item, route_response, image_item
 from motion_intent import from_text
 
 
@@ -72,14 +72,14 @@ class VoiceSession:
         await self.client.send(audio_append(pcm_b64))
 
     async def _after_tool(self, call_id, name, args, result):
-        # 工具执行后统一收尾：回结果（摄像头走 input_image_buffer）→分流固定短语/让模型回复。
+        # 工具执行后统一收尾：回结果（摄像头附当前帧）→分流固定短语/让模型回复。
         if name == 'duck_camera' and result.get('image'):
             await self.client.send(tool_result_item(call_id, {'accepted': True}))
             img = result['image']
-            if img.startswith('data:'):
-                img = img.split(',', 1)[1]
-            print('[voice_client] 发送图像 input_image_buffer, b64=%d字节' % len(img), flush=True)
-            await self.client.send({'type': 'input_image_buffer.append', 'image': img})
+            if not img.startswith('data:'):
+                img = 'data:image/jpeg;base64,' + img
+            print('[voice_client] 发送图像(当前帧) conversation.item，b64=%d字节' % len(img), flush=True)
+            await self.client.send(image_item(img))
         else:
             await self.client.send(tool_result_item(call_id, result))
         routing = route_response([{'name': name, 'arguments': args}], self.fixed_enabled)

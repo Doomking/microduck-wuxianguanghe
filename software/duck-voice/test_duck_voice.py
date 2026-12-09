@@ -62,6 +62,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(vad['session']['turn_detection'], {'type': 'server_vad', 'threshold': 0.0, 'silence_duration_ms': 600})
         self.assertEqual(vad['session']['modalities'], ['text', 'audio'])
         self.assertIn('运动指令硬规则', vad['session']['instructions'])
+        self.assertIn('看画面硬规则', vad['session']['instructions'])
         self.assertTrue(vad['session']['instructions'].startswith('hi'))
         manual = dv.session_update({'mode': 'manual'}, [])
         self.assertIsNone(manual['session']['turn_detection'])

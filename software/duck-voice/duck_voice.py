@@ -108,10 +108,12 @@ def session_update(config, tools):
                  '技能=duck_skill{skill}。方向参数照抄：前进 duck_move{vx:0.15,vy:0,vyaw:0,seconds:5}；'
                  '后退 duck_move{vx:-0.15,vy:0,vyaw:0,seconds:5}；左转 duck_move{vx:0,vy:0,vyaw:0.6,seconds:3}；'
                  '右转 duck_move{vx:0,vy:0,vyaw:-0.6,seconds:3}。执行结果由系统告诉你，再据结果回复。')
+    vision_rule = ('\n【看画面硬规则】duck_camera 每张图都是「当前这一帧」。只描述这一帧；'
+                   '认不出是谁就说「一个人/没看清」，禁止猜名字或引用之前画面里的人。')
     session = {
         'modalities': ['text', 'audio'],
         'voice': config.get('voice', 'Tina'),
-        'instructions': (config.get('system_prompt', '') or '') + tool_rule,
+        'instructions': (config.get('system_prompt', '') or '') + tool_rule + vision_rule,
         'tools': tools or [],
         'audio': {'input': {'format': {'type': 'pcm', 'sample_rate': 16000}},
                   'output': {'format': {'type': 'pcm', 'sample_rate': 24000}}},
@@ -123,6 +125,24 @@ def session_update(config, tools):
 def audio_append(pcm_b64):
     """上行音频帧（PCM16/16kHz 单声道，base64）。"""
     return {'type': 'input_audio_buffer.append', 'audio': pcm_b64}
+
+
+CAMERA_NOTE = ('这是摄像头刚刚拍到的当前一帧（不是以前的画面）。只根据这一帧回答看到什么；'
+               '认不出具体是谁就直说「一个人/没看清」，不要猜名字，也不要沿用之前画面里的人名。')
+
+
+def image_item(image_data_url):
+    """把摄像头帧作为「当前这一轮」的用户消息送进对话。
+
+    不能用 input_image_buffer.append：那个缓冲是「下一轮」才并进上下文，模型这一轮回答时
+    还看不到新帧，只能拿上一张（上一个人）硬答——真机「把 A 认成 B」的根因。
+    """
+    return {'type': 'conversation.item.create', 'item': {
+        'type': 'message', 'role': 'user',
+        'content': [
+            {'type': 'input_text', 'text': CAMERA_NOTE},
+            {'type': 'input_image', 'image_url': image_data_url},
+        ]}}
 
 
 def tool_result_item(call_id, output):
