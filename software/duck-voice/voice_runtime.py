@@ -21,8 +21,12 @@ from duck_voice import load_config, session_update, audio_append, tool_result_it
 from voice_tools import ToolExecutor, tool_schemas
 from voice_denoise import denoise_command, denoise_available
 from voice_camera import capture_frame
-from voice_avoid import AvoidanceSupervisor
-from voice_tof import tof_frames
+from voice_avoid import (AvoidanceReflex, AvoidanceSupervisor, BLIND_MM, CENTER_AGREE_MM,
+                         FEET_ROWS, GRADIENT_MM, GRADIENT_RATIO, STOP_MAX_MM,
+                         SOLID_NEAR_MM, UPPER_ROWS,
+                        CONFIRM_FRAMES, CONTRAST_MM, FRONT_CENTER, NEAR_MM,
+                        RING_AROUND_FRONT)
+from voice_tof import TOF_SOCK, tof_frames
 from voice_gate import VoiceActivityGate
 
 CAPTURE_DEV = os.environ.get('ECHO_CAPTURE', 'plughw:CARD=aic3104,DEV=0')
@@ -222,6 +226,94 @@ class WakeGate:
             gen.close()  # 触发生成器 finally，终止 arecord，避免泄漏占麦
 
 
+def avoidance_params(config=None):
+    """避障参数：优先级 环境变量 > 配置 avoidance 段 > 代码默认。
+
+    真机调参（尤其分区索引 front_zones/ring_zones 和 contrast_mm）不必回头改 Studio 代码：
+    首选在配置 JSON 里加一段
+    "avoidance": {"near_mm": 420, "contrast_mm": 80, "blind_mm": 100,
+                  "front_zones": [27,28,35,36], "ring_zones": [...],
+                  "confirm_frames": 3, "stale_s": 2.0, "enable": true}；
+    临时试验用环境变量（service 进程环境，用 drop-in 给）：
+    `sudo systemctl edit duck-voice` 写 `[Service]` + `Environment=DUCK_AVOID_NEAR=420` 再 restart。
+    返回 (reflex 参数, supervisor 参数)。
+    """
+    av = (config or {}).get('avoidance') or {}
+
+    def num(key, env, default):
+        raw = os.environ.get(env)
+        if raw not in (None, ''):
+            try:
+                return float(raw)
+            except ValueError:
+                pass
+        val = av.get(key)
+        try:
+            return default if val is None else float(val)
+        except (TypeError, ValueError):
+            return default
+
+    def flag(key, env, default):
+        raw = os.environ.get(env)
+        if raw not in (None, ''):
+            return raw.strip().lower() not in ('0', 'false', 'off', 'no')
+        val = av.get(key)
+        return default if val is None else bool(val)
+
+    def zone_list(key, env, default):
+        """64 区索引表；接受 "27,28,35,36" 字符串或 JSON 数组，越界/非数字整表作废回默认。"""
+        raw = os.environ.get(env)
+        src = raw if raw not in (None, '') else av.get(key)
+        if isinstance(src, str):
+            src = src.replace(';', ',').split(',')
+        if not isinstance(src, (list, tuple)) or not src:
+            return list(default)
+        try:
+            out = sorted({int(float(x)) for x in src})
+        except (TypeError, ValueError):
+            return list(default)
+        if not out or any(i < 0 or i > 63 for i in out):
+            return list(default)
+        return out
+
+    reflex_kwargs = {
+        'near_mm': num('near_mm', 'DUCK_AVOID_NEAR', NEAR_MM),
+        'contrast_mm': num('contrast_mm', 'DUCK_AVOID_CONTRAST', CONTRAST_MM),
+        'blind_mm': num('blind_mm', 'DUCK_AVOID_BLIND', BLIND_MM),
+        'agree_mm': num('agree_mm', 'DUCK_AVOID_AGREE', CENTER_AGREE_MM),
+        'grad_mm': num('grad_mm', 'DUCK_AVOID_GRAD', GRADIENT_MM),
+        'grad_ratio': num('grad_ratio', 'DUCK_AVOID_GRAD_RATIO', GRADIENT_RATIO),
+        'stop_max_mm': num('stop_max_mm', 'DUCK_AVOID_STOPMAX', STOP_MAX_MM),
+        'solid_near_mm': num('solid_near_mm', 'DUCK_AVOID_SOLID', SOLID_NEAR_MM),
+        'layout': {'front': zone_list('front_zones', 'DUCK_AVOID_FRONT', FRONT_CENTER),
+                   'ring': zone_list('ring_zones', 'DUCK_AVOID_RING', RING_AROUND_FRONT),
+                   'upper': zone_list('upper_rows', 'DUCK_AVOID_UPPER', UPPER_ROWS),
+                   'feet': zone_list('feet_rows', 'DUCK_AVOID_FEET', FEET_ROWS)},
+    }
+    supervisor_kwargs = {
+        'confirm': int(num('confirm_frames', 'DUCK_AVOID_CONFIRM', CONFIRM_FRAMES)),
+        'stale_s': num('stale_s', 'DUCK_AVOID_STALE', 2.0),
+        'enabled': flag('enable', 'DUCK_AVOID_ENABLE', True),
+    }
+    return reflex_kwargs, supervisor_kwargs
+
+
+def avoidance_heartbeat_line(supervisor, decision):
+    """避障心跳一行：帧龄＋票数＋急停次数＋tick 数＋当下毫米细节。
+
+    真机 2026-12-09 的教训：日志只在「状态跳变」时打印，键 (action, reason, stale)
+    六分钟不动，看着就像进程卡死——实际上票箱在动、帧在来，但没有一行日志能证明。
+    所以这几个字段必须同时出现，用来一眼区分「数据没接上」和「接上了但判定不动」：
+      帧龄 None → 一帧都没收到；帧龄很小而票数不动 → 判定侧问题；tick 不涨 → 循环死了。
+    """
+    votes = decision.get('votes')
+    age = decision.get('frame_age_ms')
+    return '避障心跳: %s 帧龄%s 票%s 急停%d次 tick%d  %s' % (
+        decision.get('action'), '未知' if age is None else '%dms' % age,
+        '%d/%d' % votes if votes else '-',
+        supervisor.stops, supervisor.ticks, supervisor.last_debug or '')
+
+
 def run_daemon(config_path):
     config = load_config(config_path)
     if not config:
@@ -239,10 +331,30 @@ def run_daemon(config_path):
     print('[duck-voice] 降噪:', denoise_level if denoise else 'off(原始)', flush=True)
     audio = AlsaIO(denoise=denoise)
     robot = RobotClient()
-    # 避障监督：后台订阅 ToF，障碍/落差主动 robot.stop＋否决新运动命令（纯本地、断网可用）。
+    # 避障监督：后台订阅 ToF，障碍时主动 robot.stop＋否决新运动命令（纯本地、断网可用）。
+    # 否决必须用 decide_now（命令那一刻的这一帧）；用 last_decision 会把上一轮的滞後判定
+    # 一直挂在执行器上——真机表现就是「前面没东西也不肯走」。
     tof_state = {'zones': []}
-    supervisor = AvoidanceSupervisor(robot, lambda: (tof_state['zones'], None))
-    executor = ToolExecutor(robot, camera=capture_frame, avoidance=lambda: supervisor.last_decision)
+    # 姿态：地面梯度判据要区分「撞墙」和「坐着时身子糊住视场」，两者梯度都≈0。
+    # None=还没读到/robotd 没答 → 不启用该判据（宁放行，也别把坐着变成走不了）。
+    posture_state = {'moving': None, 'at': 0.0}
+    reflex_kwargs, sup_kwargs = avoidance_params(config)
+    reflex = AvoidanceReflex(**reflex_kwargs)
+    supervisor = AvoidanceSupervisor(robot, lambda: (tof_state['zones'], None),
+                                     reflex=reflex,
+                                     posture=lambda: posture_state['moving'],
+                                     **sup_kwargs)
+    executor = ToolExecutor(robot, camera=capture_frame, avoidance=supervisor.decide_now)
+    print('[duck-voice] 避障: %s 中心区=%s 邻域=%d格 near=%dmm 凸出>=%dmm 盲区=%dmm '
+          '第2小±%dmm 确认=%d票/窗%d帧 断流>%.1fs放行' % (
+        '开' if sup_kwargs['enabled'] else '关', reflex_kwargs['layout']['front'],
+        len(reflex_kwargs['layout']['ring']), int(reflex.near_mm), int(reflex.contrast_mm),
+        int(reflex.blind_mm), int(reflex.agree_mm), supervisor.confirm, supervisor.window,
+        sup_kwargs['stale_s']), flush=True)
+    print('[duck-voice] 避障-大件: 地面梯度<%dmm 且 上/脚比<%.2f 且 脚带与中心<%dmm '
+          '且 姿态=行进 才判停（上带=%d格 脚带=%d格）' % (
+        int(reflex.grad_mm), reflex.grad_ratio, int(reflex.stop_max_mm),
+        len(reflex_kwargs['layout']['upper']), len(reflex_kwargs['layout']['feet'])), flush=True)
     gate_mode = config.get('gate', 'vad')  # none=云端常听; vad=人声门控(省额度); wake=本地唤醒词
     wake = None
     if gate_mode == 'wake' and config.get('wake_enabled', True):
@@ -314,32 +426,108 @@ def run_daemon(config_path):
             cap_thread.join(timeout=4)
             await client.close()
 
+    tof_err = [None]
+    tof_err_at = [0.0]
+    tof_first = [True]
+    tof_stall_s = float(os.environ.get('DUCK_TOF_STALL_S', 3.0))
+
     async def tof_reader():
+        # 每轮订阅自己计数：首帧 + 前 30 帧的实测帧率，用来一眼区分
+        # 「数据流好着、判定一直是 clear」和「订阅被 tofd 遗忘、日志当然不动」。
+        # 真机 2026-12-09 就在这一句上绕了一整轮（见 voice_tof 模块头的看门狗说明）。
+        print('[duck-voice] ToF 订阅中: %s (静默 %.0fs 重订阅)' % (TOF_SOCK, tof_stall_s), flush=True)
         while True:
+            n = 0
+            t_open = time.monotonic()
             try:
-                async for zones in tof_frames():
+                async for zones in tof_frames(blind_mm=reflex.blind_mm, stall_s=tof_stall_s):
                     tof_state['zones'] = zones
-            except Exception:
+                    n += 1
+                    if tof_first[0]:
+                        tof_first[0] = False
+                        print('[duck-voice] ToF 数据流已接入（首帧有效 %d/64 格）'
+                              % sum(1 for v in zones if v), flush=True)
+                    elif n == 30:
+                        dt = time.monotonic() - t_open
+                        print('[duck-voice] ToF 帧率 %.1f/s（%d 帧 / %.1fs）'
+                              % (n / dt if dt > 0 else 0.0, n, dt), flush=True)
+            except Exception as e:
                 tof_state['zones'] = []  # 断开清帧，避免拿旧距离误判
+                msg = '%s: %s' % (type(e).__name__, e)
+                now = time.monotonic()
+                # 同一错误也只报一次，但每 30 秒再露一次脸：一路哑巴才是真难查
+                if msg != tof_err[0] or now - tof_err_at[0] > 30:
+                    print('[duck-voice] ToF 读取失败，重订阅:', msg, flush=True)
+                    tof_err[0], tof_err_at[0] = msg, now
                 await asyncio.sleep(1)   # tofd 重连
+                tof_first[0] = True      # 重订阅成功后重新报一次「已接入」，日志能闭环
 
     last_avoid = None
+    avoid_err = [None]
+    # 心跳：状态没跳变也要定期把「帧龄/票数/急停次数」打出来。
+    # 真机 2026-12-09 吃过哑巴日志的亏——键 (action, reason, stale) 六分钟不变，
+    # 看上去像卡死，实际上票箱在动、帧在来，只是没有任何一行日志能证明。
+    hb_s = 5.0
+    try:
+        hb_s = max(0.0, float(os.environ.get('DUCK_AVOID_HEARTBEAT_S', hb_s)))
+    except ValueError:
+        pass
+    hb_next = [0.0]
+
+    async def posture_reader():
+        """1s 一次读 robot.policies.sitting → posture_state['moving']。
+
+        读失败保持上一次的值但过期置 None：宁可不启用大件判据（放行），
+        也不要拿一份陈旧的「坐着」把行进中的避障永久关掉，或反过来锁死指令。
+        """
+        while True:
+            try:
+                pol = await robot.call('robot.policies', {})
+                if isinstance(pol.get('sitting'), bool):
+                    posture_state['moving'] = not pol['sitting']
+                    posture_state['at'] = time.monotonic()
+                else:
+                    posture_state['moving'] = None
+            except Exception as e:
+                posture_state['moving'] = None
+                if (time.monotonic() - posture_state.get('err_at', 0)) > 30:
+                    posture_state['err_at'] = time.monotonic()
+                    print('[duck-voice] 避障-姿态读取失败: %s: %s（大件判据暂不启用）'
+                          % (type(e).__name__, e), flush=True)
+            await asyncio.sleep(1.0)
+
     async def avoidance_loop():
         nonlocal last_avoid
         while True:
             try:
                 decision = await supervisor.tick()
-                key = (decision.get('action'), decision.get('reason'))
+                key = (decision.get('action'), decision.get('reason'),
+                       bool(decision.get('stale')))
+                now = time.monotonic()
                 if key != last_avoid:
-                    print('[duck-voice] 避障:', decision.get('action'), decision.get('reason'), flush=True)
+                    print('[duck-voice] 避障:', decision.get('action'),
+                          decision.get('reason') or '-', supervisor.last_debug or '', flush=True)
                     last_avoid = key
-            except Exception:
-                pass
+                    hb_next[0] = now + hb_s
+                elif hb_s and now >= hb_next[0]:
+                    print('[duck-voice] ' + avoidance_heartbeat_line(supervisor, decision),
+                          flush=True)
+                    hb_next[0] = now + hb_s
+            except Exception as e:
+                msg = '%s: %s' % (type(e).__name__, e)
+                if msg != avoid_err[0]:   # 静默吞异常曾让避障循环哑掉一整轮而日志毫无痕迹
+                    print('[duck-voice] 避障循环异常:', msg, flush=True)
+                    avoid_err[0] = msg
             await asyncio.sleep(0.1)
 
     async def main():
-        asyncio.create_task(tof_reader())      # 避障 ToF 订阅
-        asyncio.create_task(avoidance_loop())  # 避障监督反射
+        # 必须持有任务引用：事件循环对 task 只有弱引用，长期 await 在 future 上的
+        # 后台任务会被 GC 中途回收（2026-12-09 真机 tof_reader 就在第一次会话启动时
+        # 被销毁，避障从此停在「断流→放行」僵尸态，手挡也不会停）。
+        bg = [asyncio.create_task(tof_reader()),        # 避障 ToF 订阅
+              asyncio.create_task(posture_reader()),    # 避障姿态（地面梯度判据用）
+              asyncio.create_task(avoidance_loop())]    # 避障监督反射
+        assert len(bg) == 3  # 列表本身就是为了持有强引用，main 不死任务就不死
         while True:
             if wake:
                 print('[duck-voice] 等待人声/唤醒 (gate=%s)…' % gate_mode, flush=True)

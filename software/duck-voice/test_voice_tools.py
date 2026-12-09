@@ -146,6 +146,48 @@ class ExecutorTests(unittest.TestCase):
         self.assertTrue(r['accepted'])
         self.assertIn('robot.move', robot.methods())
 
+    def test_avoidance_does_not_veto_escape_moves(self):
+        """怼墙时的脱困动作不能被前向 ToF 拦：后退、原地转（无前方传感器的信息量）。"""
+        blocked = lambda: {'action': 'stop', 'reason': '前方障碍'}
+        for name, args in (('duck_move', {'vx': -0.1}),
+                           ('duck_step', {'direction': 'backward'}),
+                           ('duck_spin', {'direction': 'left'})):
+            robot = FakeRobot()
+            ex = ToolExecutor(robot, avoidance=blocked, sleep=nosleep)
+            r = run(ex.execute(name, args))
+            self.assertTrue(r.get('accepted'), '%s %s 被前向避障误拦: %s' % (name, args, r))
+            # 脉冲结束时的那发 robot.stop 是正常收尾，不是避障打断；这里只要求没被否决。
+            self.assertFalse(r.get('avoided'))
+
+    def test_avoidance_still_vetoes_forward_and_strafe(self):
+        blocked = lambda: {'action': 'stop', 'reason': '前方障碍'}
+        for name, args in (('duck_move', {'vx': 0.1}),
+                           ('duck_move', {'vy': 0.1}),
+                           ('duck_step', {'direction': 'forward'}),
+                           ('duck_step', {'direction': 'left'}),
+                           ('duck_start_walk', {})):
+            robot = FakeRobot()
+            ex = ToolExecutor(robot, avoidance=blocked, sleep=nosleep)
+            r = run(ex.execute(name, args))
+            self.assertFalse(r.get('accepted'), '%s 应当被否决' % name)
+            self.assertTrue(r.get('avoided'))
+            self.assertNotIn('robot.move', robot.methods())
+
+    def test_avoidance_not_polled_during_backing_up(self):
+        """后退的脉冲循环里也不该去问前向避障（否则中途照样会被打断）。"""
+        asks = [0]
+
+        def blocked():
+            asks[0] += 1
+            return {'action': 'stop', 'reason': '前方障碍'}
+
+        robot = FakeRobot()
+        ex = ToolExecutor(robot, avoidance=blocked, sleep=nosleep)
+        r = run(ex.execute('duck_move', {'vx': -0.1, 'seconds': 3.0}))
+        self.assertTrue(r.get('accepted'), r)
+        self.assertEqual(asks[0], 0)
+        self.assertIn('robot.move', robot.methods())
+
     def test_avoidance_priority_over_idle_pad(self):
         robot = FakeRobot()
         ex = ToolExecutor(robot, pad_state=lambda: ({}, {}, None),

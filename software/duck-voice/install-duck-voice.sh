@@ -31,7 +31,7 @@ done
 [ -n "$IP" ] || { echo "用法：sh install-duck-voice.sh <鸭子IP> [release公钥.pub] [--dry-run] [--start]" >&2; exit 2; }
 
 # 运行文件白名单（与 updater/package.py DUCK_VOICE 一致；不含测试/mock/README）。
-MODULES="duck_voice.py voice_tools.py voice_client.py voice_avoid.py voice_runtime.py voice_arbiter.py voice_denoise.py voice_gate.py voice_camera.py voice_tof.py motion_intent.py"
+MODULES="duck_voice.py voice_tools.py voice_client.py voice_avoid.py voice_runtime.py voice_arbiter.py voice_denoise.py voice_gate.py voice_camera.py voice_tof.py motion_intent.py tof_probe.py"
 REMOTE_DIR=/opt/duck-voice
 UNIT_PATH=/etc/systemd/system/duck-voice.service
 
@@ -44,9 +44,12 @@ Conflicts=duck-echo.service
 After=sound.target microduck-studio.service aic3104-init.service
 Wants=microduck-studio.service
 [Service]
+Type=simple
 User=radxa
 SupplementaryGroups=audio input robot
 Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
 ExecStart=/usr/bin/python3 /opt/duck-voice/duck_voice.py daemon --config /var/lib/microduck-studio/voice-realtime.json
 Restart=on-failure
 RestartSec=3
@@ -120,13 +123,17 @@ tar -czf "$STAGE/payload.tgz" -C "$STAGE" $MODULES duck-voice.service microduck-
 scp -q "$STAGE/payload.tgz" "radxa@$IP:/tmp/duck-voice-install.tgz"
 
 say "在 $IP 上安装 …"
-ssh "radxa@$IP" "START=$START sh -s" <<'REMOTE'
+# 两段式：先把安装脚本传到鸭子，再开一个带 tty 的登录会话执行。
+# 副本鸭出厂「只认钥匙、sudo 要密码」：旧的 `sh -s` 走 heredoc 占住 stdin，
+# sudo 没法弹密码提示（提示会和脚本正文抢同一个 tty）；拆开后正文走文件、
+# 密码走终端，免密设备也完全不受影响。
+ssh "radxa@$IP" "cat > /tmp/duck-voice-install.sh" <<'REMOTE'
 set -eu
 cd /tmp
 mkdir -p /tmp/duck-voice-install
 tar -xzf /tmp/duck-voice-install.tgz -C /tmp/duck-voice-install
 sudo install -d -o root -g root -m 0755 /opt/duck-voice
-for m in duck_voice.py voice_tools.py voice_client.py voice_avoid.py voice_runtime.py voice_arbiter.py voice_denoise.py voice_gate.py voice_camera.py voice_tof.py motion_intent.py; do
+for m in duck_voice.py voice_tools.py voice_client.py voice_avoid.py voice_runtime.py voice_arbiter.py voice_denoise.py voice_gate.py voice_camera.py voice_tof.py motion_intent.py tof_probe.py; do
     sudo install -o root -g root -m 0644 "/tmp/duck-voice-install/$m" "/opt/duck-voice/$m"
 done
 sudo install -o root -g root -m 0644 /tmp/duck-voice-install/duck-voice.service /etc/systemd/system/duck-voice.service
@@ -145,4 +152,5 @@ sudo systemctl enable microduck-voice-arbiter
 rm -rf /tmp/duck-voice-install /tmp/duck-voice-install.tgz
 echo "安装完成。"
 REMOTE
+ssh -tt "radxa@$IP" "START=$START sh /tmp/duck-voice-install.sh; rc=\$?; rm -f /tmp/duck-voice-install.sh; exit \$rc"
 say "完成。去 Studio「设置→端到端语音」填配置；服务需集成+配置后才真正可用。"

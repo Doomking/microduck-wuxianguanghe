@@ -207,6 +207,11 @@
    "status": "current"
   },
   {
+   "path": "ToF避障分区.md",
+   "topic": "ToF 8×8 分区/局部凸出判定/参数与标定",
+   "status": "current"
+  },
+  {
    "path": "CI构建与签名.md",
    "topic": "CI 自动构建/签名/发布与密钥 secret 设置",
    "status": "current"

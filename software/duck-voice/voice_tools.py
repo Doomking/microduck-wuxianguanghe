@@ -10,6 +10,7 @@ import asyncio
 import time
 
 from duck_voice import is_motion_tool, pad_active
+from voice_avoid import approaches_front
 
 MOTION_MODE = 'motion'
 CONTROL_PHASE = 'control'
@@ -103,12 +104,15 @@ class ToolExecutor:
         if not is_motion_tool(name):
             return {'accepted': False, 'reason': f'未知工具 {name}'}
 
-        # 0) 避障反射最高优先：障碍/落差 → 否决「移动」类（move/step/spin/start_walk）。
+        # 0) 避障反射最高优先：障碍/落差 → 否决会*接近*障碍的移动命令。
         # 站/坐/卸力是姿态变化不位移，不被避障否决（否则被围住时连站都站不了）。
+        # 后退/原地转同样不否决：ToF 只看前方，拦它们等于把怼墙变成死局（见 approaches_front）。
         if self.avoidance is not None and name in ('duck_move', 'duck_step', 'duck_spin', 'duck_start_walk'):
-            decision = self.avoidance()
-            if decision.get('action') != 'clear':
-                return {'accepted': False, 'avoided': True, 'reason': decision.get('reason') or '避障反射否决运动'}
+            if approaches_front(name, self._velocity(name, args)):
+                decision = self.avoidance()
+                if decision.get('action') != 'clear':
+                    return {'accepted': False, 'avoided': True,
+                            'reason': decision.get('reason') or '避障反射否决运动'}
 
         # 1) 活跃手柄仲裁：手柄正在操作 → 运动让位（对话不受影响，由上层保证）。
         if self.pad_state is not None:
@@ -298,12 +302,15 @@ class ToolExecutor:
         # duck_move 核心参数全部为 0（模型漏给方向）→ 默认前进，保证「前进」不掉。
         if name == 'duck_move' and vx == 0 and vy == 0 and vyaw == 0:
             vx = 0.15
+        # 行进中逐拍复查（动态障碍）同样只对*接近*方向生效，和命令时刻保持一致的口径，
+        # 否则「后退」会在脉冲循环里被前向判据打断，用户看到的就是「让它退它也不动」。
+        checking = self.avoidance is not None and approaches_front(name, (vx, vy, vyaw))
         seconds = max(3.0, min(10.0, float(args.get('seconds', 5.0))))  # 默认 5 秒，下限 3 防太短
         pulses = max(1, int(round(seconds / self.poll)))
         try:
             for _ in range(pulses):
                 # 运动途中也检查避障（最高优先）：障碍/落差出现立即停，不被下一发 move 覆盖。
-                if self.avoidance is not None:
+                if checking:
                     decision = self.avoidance()
                     if decision.get('action') != 'clear':
                         await self.robot.call('robot.stop', {})

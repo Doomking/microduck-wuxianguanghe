@@ -19,6 +19,7 @@
 |---|---|
 | [Studio 网页中控](../software/studio/README.md) | 标定、遥控、设备状态与模型管理 |
 | [镜像构建与发布](../software/image/README.md) | 镜像构建方式与发布说明 |
+| [端到端语音方案](端到端语音方案.md) · [ToF 避障分区](ToF避障分区.md) | 语音/视觉/避障设计；8×8 分区、局部凸出判定、参数与标定 |
 | [软件更新与本地语音](软件更新与语音使用说明-20261027.md) | 旧卡一次性引导、网页签名升级/回退、R3坐下与站起来 |
 | [训练平台](../software/training-studio/README.md) | 网页实验管理、评估与模型导出 |
 | [动作广场](motion-plaza/README.md)（[在线看](https://fanhao375.github.io/microduck-replica/motion-plaza/)） | 动作库网站：各动作的仿真预览、分解图、关节曲线，来源和验证到哪一步；预览版 |

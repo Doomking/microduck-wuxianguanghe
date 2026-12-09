@@ -11,11 +11,18 @@
 - `voice_client.py`：**WSS 客户端＋会话编排**——RealtimeClient（websockets）＋VoiceSession（建会话/执行工具/响应分流）。
 - `mock_realtime.py`＋`test_voice_session.py`：**仿真台**（5 项）——mock 千问 WSS＋假 robot，无真云端/真鸭子
   跑通「建会话→前进→固定短语并抑制模型音频」「对话→模型音频」「手柄活跃→让位」「卸力→回读＋固定短语」。
-- `voice_avoid.py`：**本地避障反射**（`test_voice_avoid.py`，10 项）——ToF 8×8 分区测距＋NPU 检测→停/转向决策、
-  落差保护、监督反射急停（clear→障碍跳变发 robot.stop）；已接进执行器作**最高优先否决**（先于手柄仲裁）。
+- `voice_avoid.py`：**本地避障反射**（`test_voice_avoid.py`，35 项）——ToF 中心 2×2 与邻域比**局部凸出**→停，
+  中心代表值取**第 2 小**（至少两格同意，拒单格串扰毛刺），NPU `region=center` 补盲；命令否决走
+  `decide_now()`（只看当下这一帧），后台急停用**时间窗投票**滞後（进/出各要 `confirm` 票，跳变发一次
+  `robot.stop`），断流超 `stale_s` 一律放行；决策带 `帧龄/票数/stale`，日志每 5s 一条心跳。
+  已接进执行器作**最高优先否决**（先于手柄仲裁）。
+  分区/阈值/标定见 [`docs/ToF避障分区.md`](../../docs/ToF避障分区.md)。
+- `voice_tof.py`＋`tof_probe.py`：订阅 tofd `tof.stream` 出 8×8 帧（`status`＋盲区过滤，`test_voice_tof.py` 8 项）；
+  `tof_probe.py` 是真机分区标定探针——采基线后手放正前方，直接吐 `DUCK_AVOID_FRONT/RING`（`test_tof_probe.py` 6 项）。
 - `duck-voice.service`：systemd 单元（集成后启用）。
 
-**合计 44 项测试通过。** 仿真验「对不对」；真机/真云端验「好不好」。
+**合计 141 项测试，132 项本机通过**（`test_voice_session.py` 9 项要绑回环端口，受限沙箱里会报 `PermissionError`，真机/正常开发机可跑）。
+仿真验「对不对」；真机/真云端验「好不好」。
 
 ## 集成点（阶段 2/3）
 
@@ -26,7 +33,7 @@
 | 唤醒词 | Vosk small-cn | 本地唤醒门，听到才上云 |
 | 视觉 | mediad 抽帧 | `conversation.item.create`（input_image） |
 | 固定短语 | 预录 WAV | 复用 duck-echo 播放通路；非运行时 TTS |
-| 避障 | ToF＋NPU | 本地反射，优先级最高（阶段 3） |
+| 避障 | ToF＋NPU | 本地反射，优先级最高；分区与阈值见 `docs/ToF避障分区.md` |
 
 ## 配置
 

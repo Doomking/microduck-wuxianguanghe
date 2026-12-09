@@ -116,5 +116,106 @@ class WakeTests(unittest.TestCase):
         self.assertTrue(audio.closed)
 
 
+class AvoidanceParamsTests(unittest.TestCase):
+    """避障参数：环境变量 > 配置 avoidance 段 > 默认，真机调参不用改 Studio。"""
+    def setUp(self):
+        self.env = mock.patch.dict(vr.os.environ, {}, clear=True)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_defaults(self):
+        rk, sk = vr.avoidance_params({})
+        self.assertEqual(rk['layout']['front'], [27, 28, 35, 36])
+        self.assertEqual(len(rk['layout']['ring']), 12)
+        self.assertEqual((rk['near_mm'], rk['contrast_mm'], rk['blind_mm']), (350.0, 100.0, 100.0))
+        self.assertEqual(rk['agree_mm'], vr.CENTER_AGREE_MM)   # 第2小±此值才算「两格同意」
+        self.assertEqual(sk, {'confirm': 3, 'stale_s': 2.0, 'enabled': True})
+
+    def test_reflex_accepts_params(self):
+        rk, sk = vr.avoidance_params({'avoidance': {'near_mm': 420, 'contrast_mm': 60,
+                                                    'blind_mm': 80, 'front_zones': '26,27,34,35',
+                                                    'confirm_frames': 2, 'stale_s': 1.5,
+                                                    'enable': False}})
+        r = vr.AvoidanceReflex(**rk)
+        sup = vr.AvoidanceSupervisor(None, lambda: ([], None), reflex=r, **sk)
+        self.assertEqual((r.near_mm, r.contrast_mm, r.blind_mm), (420.0, 60.0, 80.0))
+        self.assertEqual(r.layout['front'], [26, 27, 34, 35])
+        self.assertEqual((sup.confirm, sup.stale_s, sup.enabled), (2, 1.5, False))
+
+    def test_env_overrides_config(self):
+        with mock.patch.dict(vr.os.environ, {'DUCK_AVOID_NEAR': '250', 'DUCK_AVOID_ENABLE': '0',
+                                             'DUCK_AVOID_FRONT': '18,19,26,27'}):
+            rk, sk = vr.avoidance_params({'avoidance': {'near_mm': 999, 'enable': True,
+                                                        'front_zones': [27, 28, 35, 36]}})
+        self.assertEqual(rk['near_mm'], 250.0)
+        self.assertFalse(sk['enabled'])
+        self.assertEqual(rk['layout']['front'], [18, 19, 26, 27])
+
+    def test_bad_zone_list_falls_back(self):
+        rk, _ = vr.avoidance_params({'avoidance': {'front_zones': [27, 99]}})   # 越界整表作废
+        self.assertEqual(rk['layout']['front'], [27, 28, 35, 36])
+        rk, _ = vr.avoidance_params({'avoidance': {'front_zones': '27, 28, 35, 36'}})
+        self.assertEqual(rk['layout']['front'], [27, 28, 35, 36])
+        with mock.patch.dict(vr.os.environ, {'DUCK_AVOID_NEAR': 'abc'}):        # 坏数不炸，回配置/默认
+            rk, _ = vr.avoidance_params({'avoidance': {'near_mm': 500}})
+        self.assertEqual(rk['near_mm'], 500.0)
+
+    def test_agree_mm_tunable(self):
+        """单格毛刺阈值必须能从配置/环境变量调，真机换环境不用改代码。"""
+        rk, _ = vr.avoidance_params({'avoidance': {'agree_mm': 90}})
+        self.assertEqual(vr.AvoidanceReflex(**rk).agree_mm, 90.0)
+        with mock.patch.dict(vr.os.environ, {'DUCK_AVOID_AGREE': '200'}):
+            rk, _ = vr.avoidance_params({'avoidance': {'agree_mm': 90}})
+        self.assertEqual(rk['agree_mm'], 200.0)
+
+    def test_missing_avoidance_section(self):
+        self.assertEqual(vr.avoidance_params(None)[1]['enabled'], True)
+        self.assertEqual(vr.avoidance_params({})[0]['contrast_mm'], 100.0)
+
+
+class AvoidanceHeartbeatLogTests(unittest.TestCase):
+    """心跳行必须自带「数据流到底接上没有」的证据（真机哑巴日志的回归防线）。"""
+
+    class Sup:
+        stops = 1
+        ticks = 200
+        last_debug = '中心415mm(区36 第5行第5列 [394, 415, 427, 464] 一致4格) 邻域中位408mm'
+
+    def test_line_has_age_votes_counts(self):
+        d = {'action': 'clear', 'frame_age_ms': 63, 'votes': (0, 5), 'stale': False}
+        line = vr.avoidance_heartbeat_line(self.Sup(), d)
+        for frag in ('避障心跳', 'clear', '帧龄63ms', '票0/5', '急停1次', 'tick200', '中心415mm'):
+            self.assertIn(frag, line)
+
+    def test_stale_shows_unknown_age(self):
+        """一帧没到时打「帧龄未知」，别打 0ms 让人以为数据是新的。"""
+        line = vr.avoidance_heartbeat_line(self.Sup(), {'action': 'clear', 'stale': True})
+        self.assertIn('帧龄未知', line)
+        self.assertIn('票-', line)
+
+    @staticmethod
+    def frame():
+        z = [0] * 64
+        for i in (27, 28, 35, 36):
+            z[i] = 900
+        for i in (18, 19, 20, 21, 26, 29, 34, 37, 42, 43, 44, 45):
+            z[i] = 1000
+        return z
+
+    def test_tick_count_grows_while_state_quiet(self):
+        """状态不跳变时 tick/票数仍在涨——这正是靠心跳才能看出来的差别。"""
+        state = {'zones': []}
+        sup = vr.AvoidanceSupervisor(None, lambda: (state['zones'], None),
+                                     clock=lambda: 0.0, confirm=3)
+        lines = []
+        for _ in range(3):
+            state['zones'] = self.frame()
+            d = asyncio.run(sup.tick())
+            lines.append(vr.avoidance_heartbeat_line(sup, d))
+        self.assertEqual(sup.ticks, 3)
+        self.assertIn('票0/3', lines[-1])
+        self.assertEqual(len({ln.split('tick')[1] for ln in lines}), 3)   # 每行 tick 数不同
+
+
 if __name__ == '__main__':
     unittest.main()
