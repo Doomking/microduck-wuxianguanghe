@@ -69,9 +69,9 @@
 下面是**Microduck 技术交流群**的二维码（微信群满 200 人后无法扫码加入）。
 
 <div align="center">
-  <img src="assets/wechat-group-microduck-tech-20261203.jpg" alt="Microduck 技术交流群微信二维码" width="280">
+  <img src="assets/wechat-group-microduck-tech-20261210.jpg" alt="Microduck 技术交流群微信二维码" width="280">
   <br>
-  <sub><b>Microduck 技术交流群 · 二维码在 2026-12-10 前有效</b>（微信群码 7 天自动失效）<br>
+  <sub><b>Microduck 技术交流群 · 二维码在 2026-12-17 前有效</b>（微信群码 7 天自动失效）<br>
   过期了请开个 <a href="https://github.com/Doomking/microduck-wuxianguanghe/issues">issue</a> 说一声，我会换上新的</sub>
 </div>
 

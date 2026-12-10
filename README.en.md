@@ -67,9 +67,9 @@ A WeChat group for people working on the same thing — build progress, pitfalls
 The code below is for the **Microduck Tech Group** (WeChat disables QR joins once a group reaches 200 members).
 
 <div align="center">
-  <img src="assets/wechat-group-microduck-tech-20261203.jpg" alt="Microduck Tech Group WeChat QR code" width="280">
+  <img src="assets/wechat-group-microduck-tech-20261210.jpg" alt="Microduck Tech Group WeChat QR code" width="280">
   <br>
-  <sub><b>Microduck Tech Group · QR code valid before 2026-12-10</b> — WeChat group codes are valid for 7 days<br>
+  <sub><b>Microduck Tech Group · QR code valid before 2026-12-17</b> — WeChat group codes are valid for 7 days<br>
   If it has expired, open an <a href="https://github.com/Doomking/microduck-wuxianguanghe/issues">issue</a> and I will post a fresh one</sub>
 </div>
 
