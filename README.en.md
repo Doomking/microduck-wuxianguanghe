@@ -45,7 +45,7 @@ Match the full model printed on the board before downloading. **Radxa ZERO 3W** 
 
 The GIFs are silent previews; the MP4 files include the complete video and audio.
 
-**[Download the image for your board](#download-the-image-for-your-board)** · **[First-use guide (PDF / web)](docs/上手指南/README.md)** · **[CAD and print files (Feetech roller skate update, Nov 19)](https://github.com/fanhao375/microduck-replica-cad#下载)** · **[Assembly tutorials](#-assembly-videos)** · **[BOM shopping list](BOM/README.md)** · **[Hardware projects](hardware/README.md)**
+**[Download the image for your board](#download-the-image-for-your-board)** · **[First-use guide (PDF / web)](docs/上手指南/README.md)** · **[CAD and print files (Feetech roller skate update, Nov 19)](https://github.com/fanhao375/microduck-replica-cad#下载)** · **[Assembly tutorials](#-step-by-step-video-tutorials)** · **[BOM shopping list](BOM/README.md)** · **[Hardware projects](hardware/README.md)**
 
 ---
 
@@ -94,28 +94,27 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ---
 
-## 📺 Assembly videos
+## 📺 Step-by-step video tutorials
 
-**[Bilibili series "MicroDuck 从零安装教程" (assembly from scratch)](https://space.bilibili.com/312747174/lists/9279084?type=season)** — recorded by **机械行者Robo**, who modelled the CAD and wrote the assembly BOM. It starts from the parts list and builds one subassembly per episode. Narration is in Chinese, but the hands-on footage is easy to follow. 6 of 8 episodes are out as of 2026-10-12:
-
-The creator's accounts sit beside the episode list: **Bilibili, Xiaohongshu (RED), then Douyin**. Scan a code or click its image to open the account.
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 1 episode published as of 2026-12-10 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
-<tr><th>Episode</th><th>Content</th><th nowrap>Length</th><th>Bilibili</th><th>Xiaohongshu</th><th>Douyin</th></tr>
+<tr><th>Episode</th><th>Content</th><th nowrap>Length</th><th>Watch</th></tr>
 </thead>
 <tbody>
 <tr>
-<td nowrap><a href="https://www.bilibili.com/video/BV1RoHX68EFV/">1</a></td><td width="260"><a href="https://www.bilibili.com/video/BV1RoHX68EFV/">Parts and hardware list</a></td><td nowrap>1:32</td>
-<td rowspan="6" align="center" valign="middle" width="210"><a href="https://space.bilibili.com/312747174"><img src="assets/social/bilibili-qr.jpg" alt="Bilibili: 机械行者Robo" width="200"></a><br><sub><b>机械行者Robo</b><br>UID 312747174</sub></td>
-<td rowspan="6" align="center" valign="middle" width="210"><a href="https://www.xiaohongshu.com/user/profile/5ad950114eacab046016f038"><img src="assets/social/xiaohongshu-qr.jpg" alt="Xiaohongshu: 机械行者" width="200"></a><br><sub><b>机械行者</b><br>ID 270594280</sub></td>
-<td rowspan="6" align="center" valign="middle" width="210"><a href="https://www.douyin.com/user/MS4wLjABAAAArLa_6yE3GE-AoRURoQnIHdbbI7yM-GHhzlgLZ-XbeYE"><img src="assets/social/douyin-qr.jpg" alt="Douyin: 机械行者Robo" width="200"></a><br><sub><b>机械行者Robo</b><br>ID 1852366168</sub></td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1HMCJzDEx4/">1</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1HMCJzDEx4/">Servo setup</a>: label all 15 servos, connect the URT-2 debug board to a computer, and let the AI assign IDs and set write protection. Right leg, left leg, then neck, head and mouth, checked by a bus-wide scan — all 15 servos done in 1 minute 21 seconds. Manual ID changes are available in the same console if you prefer not to use the AI.</td>
+<td nowrap>2:06</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1HMCJzDEx4/">Bilibili</a></td>
 </tr>
-<tr><td nowrap><a href="https://www.bilibili.com/video/BV1Xppb6tECr/">2</a></td><td><a href="https://www.bilibili.com/video/BV1Xppb6tECr/">Lower legs</a></td><td nowrap>2:21</td></tr>
-<tr><td nowrap><a href="https://www.bilibili.com/video/BV1ycpb6yEwB/">3</a></td><td><a href="https://www.bilibili.com/video/BV1ycpb6yEwB/">Thighs</a></td><td nowrap>5:13</td></tr>
-<tr><td nowrap><a href="https://www.bilibili.com/video/BV1Kwpg6wE9G/">4</a></td><td><a href="https://www.bilibili.com/video/BV1Kwpg6wE9G/">Torso</a></td><td nowrap>2:29</td></tr>
-<tr><td nowrap><a href="https://www.bilibili.com/video/BV1EEpg6nEkD/">5</a></td><td><a href="https://www.bilibili.com/video/BV1EEpg6nEkD/">Neck</a></td><td nowrap>0:40</td></tr>
-<tr><td nowrap><a href="https://www.bilibili.com/video/BV1aKpE6hEzj/">6</a></td><td><a href="https://www.bilibili.com/video/BV1aKpE6hEzj/">Head</a></td><td nowrap>5:50</td></tr>
+<tr>
+<td nowrap>Next</td>
+<td>Ankle assembly — the build itself starts there.</td>
+<td nowrap>TBA</td>
+<td>—</td>
+</tr>
 </tbody>
 </table>
 
@@ -193,7 +192,7 @@ Import a downloaded package on the duck in **Studio → Motions** (software 2026
 |---|---|
 | **Feetech HD-1910 roller skates · 2026-11-19** | 机械行者Robo updated the print project. Print two identical brackets, one for each side. Plate 6 holds four one-piece tires and uses TPU. [Download the Bambu Studio 3MF](https://raw.githubusercontent.com/fanhao375/microduck-replica-cad/2dd453f467af0469afb10a042f3cc02accc59bf3/%E6%89%93%E5%8D%B0/microduck-%E9%A3%9E%E7%89%B9%E7%89%88-BambuStudio2026-11-19.3mf) · [Feetech project on MakerWorld](https://makerworld.com.cn/zh/models/2963569-microduck#profileId-3478428) |
 | **Models and print resources** | **[Feetech HD-1910 section](https://github.com/fanhao375/microduck-replica-cad#飞特-hd-1910-打印资料)** · **[XL330 section](https://github.com/fanhao375/microduck-replica-cad#dynamixel-xl330-打印资料)** |
-| **Assembly tutorials** | **[Assembly manual PDF](https://github.com/fanhao375/microduck-replica-cad/blob/master/安装说明书/microduck装配安装说明书.pdf)** · **[Episode videos](#-assembly-videos)**; use the matching structural parts for each build |
+| **Assembly tutorials** | **[Assembly manual PDF](https://github.com/fanhao375/microduck-replica-cad/blob/master/安装说明书/microduck装配安装说明书.pdf)** · **[Episode videos](#-step-by-step-video-tutorials)**; use the matching structural parts for each build |
 | **Shopping list** | **[Online BOM preview](BOM/README.md)** · **[Download Excel](BOM/装配BOM-机械行者Robo-2026-10-23-带采购链接.xlsx)**: 2026-10-23 Feetech list; XL330 servos and associated electronics need separate checks |
 
 [CAD repository releases](https://github.com/fanhao375/microduck-replica-cad/releases) · [Build log](BUILD-LOG.en.md)
@@ -303,7 +302,7 @@ Paths are relative to this repository's root. Mechanical CAD is maintained in a 
 
 | Project | Repository location | Description and links |
 |---|---|---|
-| First use and assembly | [CAD repository](https://github.com/fanhao375/microduck-replica-cad) · [BOM/](BOM/README.md) | [First-use guide](docs/上手指南/README.md) · [Shopping list](BOM/README.md) · [Assembly videos](#-assembly-videos) |
+| First use and assembly | [CAD repository](https://github.com/fanhao375/microduck-replica-cad) · [BOM/](BOM/README.md) | [First-use guide](docs/上手指南/README.md) · [Shopping list](BOM/README.md) · [Assembly videos](#-step-by-step-video-tutorials) |
 | Software and image | [software/](software/README.md) | [Studio](software/studio/README.md) · [Image build](software/image/README.md) |
 | Training workbench and project | [software/training-studio/](software/training-studio/README.md)<br>[software/training/](software/training/README.md) | Browser workbench, simulation environment and model export |
 | Electronics and firmware | [hardware/](hardware/README.md) | [Board projects](hardware/README.md) · [IMU firmware](hardware/imu_to_dxl/README.md) |
