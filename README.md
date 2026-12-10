@@ -2,19 +2,20 @@
 
 **简体中文** · [English](README.en.md)
 
-> **Fork 说明**：本仓库（`microduck-wuxianguanghe`）是 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) 的个人 fork，已同步至上游最新 `f225514`（2026-12-04，含 2026.12.2 / 2026.12.3 发布）。
+> **Fork 说明**：本仓库（`microduck-wuxianguanghe`）是 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) 的个人 fork，已同步至上游最新 `c7214f4`（2026-12-10，含 2026.12.5 / 2026.12.8 发布）。
 
-基于 [Pollen Robotics Microduck](https://pollen-robotics.com/microduck/) 的第三方整机复刻项目，提供从采购、打印、装配到标定、控制和训练的资料。
+基于 [Pollen Robotics Microduck](https://pollen-robotics.com/microduck/) 的第三方整机复刻项目。**飞特 HD-1910 + Radxa ZERO 3W 主线已完成整机复刻并通过实机验证**，提供采购、打印、装配、标定、控制和训练资料。[查看实机动作](#鸭子现在的样子) · [当前完成范围](#现在做到哪了)。
 
 ## 按主板下载镜像
 
 先看主板丝印，再下载对应镜像。**Radxa ZERO 3W（瑞莎）** 和 **Orange Pi Zero 3W（香橙派 A733）** 名称相近，各用各的 SD 卡镜像。
 
-| 主板                                 | 镜像下载                                                                                                                                                                                                                               | 首次使用                                                                                                                         |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| **Radxa ZERO 3W**                    | [ZERO 3W · 20261104 镜像](https://github.com/fanhao375/microduck-replica/releases/tag/microduck-replica-image-20261104) · [旧版正式镜像](https://github.com/fanhao375/microduck-replica/releases/tag/microduck-replica-image-20261027) | [ZERO 3W 烧录与配网](software/image/烧录和第一次使用.md)                                                                         |
-| **Radxa Cubie A7Z**                  | [A7Z preview1 预览镜像](https://github.com/Liangjin5437/microduck-replica/releases/tag/a7z-duck-image-20261109-preview1)                                                                                                               | [烧录与配网](radxa-cubie-a7z/image/README.md) · [IMX219 相机适配源码（晚于 preview1）](radxa-cubie-a7z/control/camera/README.md) |
-| **Orange Pi Zero 3W（香橙派 A733）** | [香橙派 R2 预览镜像](https://github.com/Liangjin5437/microduck-replica/releases/tag/orangepi-zero3w-20261112-r2)                                                                                                                       | [首次开机与 Studio 设密](software/orangepi-zero3w/image/README.md) · 主控默认只读，实板 SD 卡首启待验证。                        |
+| 主板 | 镜像下载 | 首次使用 |
+|---|---|---|
+| **Radxa ZERO 3W** | [ZERO 3W · 20261104 镜像](https://github.com/fanhao375/microduck-replica/releases/tag/microduck-replica-image-20261104) · [旧版正式镜像](https://github.com/fanhao375/microduck-replica/releases/tag/microduck-replica-image-20261027) | [ZERO 3W 烧录与配网](software/image/烧录和第一次使用.md) |
+| **Radxa Cubie A7Z** | [A7Z preview1 预览镜像](https://github.com/Liangjin5437/microduck-replica/releases/tag/a7z-duck-image-20261109-preview1) | [烧录与配网](radxa-cubie-a7z/image/README.md) · [IMX219 相机适配源码（晚于 preview1）](radxa-cubie-a7z/control/camera/README.md) |
+| **Orange Pi Zero 3W（香橙派 A733）** | [香橙派 R2 预览镜像](https://github.com/Liangjin5437/microduck-replica/releases/tag/orangepi-zero3w-20261112-r2) | [首次开机与 Studio 设密](software/orangepi-zero3w/image/README.md) · 主控默认只读，实板 SD 卡首启待验证。 |
+| **SigmaStar（星宸）板卡** | 适配筹备中，暂未发布镜像 | [适配协作分支](https://github.com/fanhao375/microduck-replica/tree/community/sigmastar) · 具体板型、烧录和首次启动说明待补充。 |
 
 **新卡**下载上表的 1104 镜像，开机即可使用发布页标明的正式软件。**旧卡**在 Studio → 设置 → 软件更新 检查并安装新版。最初的 1104 卡若从未准备过在线更新，先运行一次准备工具并重启。[原卡首次准备说明](https://github.com/fanhao375/microduck-replica/blob/microduck-software-v2026.11.20/software/updater/stock1104/README.md)
 
@@ -24,28 +25,34 @@
 
 **接线图（3D，可旋转，逐步高亮）：** [在线查看](https://fanhao375.github.io/microduck-replica/wiring3d/)。电池 → 香蕉板 → HUB → 腿 / 头 / IMU，摄像头、ToF、扬声器、HAT 各接口，按步骤看清每根线接哪里。
 
-**动作库（动作广场）：** [在线查看](https://fanhao375.github.io/microduck-replica/motion-plaza/)。鸭子能做的 8 个动作，每个都有仿真预览、来源和许可，能直接下载动作包；在 Studio 的「动作」页导入，点播放就做、还能绑到手柄键上。
+**动作库（动作广场）：** [在线查看](https://fanhao375.github.io/microduck-replica/motion-plaza/)。鸭子能做的 10 个动作，每个都有仿真预览、来源和许可，能直接下载动作包；在 Studio 的「动作」页导入，点播放就做、还能绑到手柄键上。
 
 ## 鸭子现在的样子
 
-**2026-10-24 · 实机运动验证通过**：下方两段实拍视频分别展示前滚翻后起身和桌面行走。
+**实机动作展示**：倒立、跳跃、前滚翻与起身、桌面行走。倒立与跳跃于 2026-12-07 补充展示。
 
 <table>
 <tr>
-<th align="center">前滚翻与起身</th>
-<th align="center">桌面行走</th>
+<th align="center" width="280">倒立</th>
+<th align="center" width="280">跳跃</th>
+<th align="center" width="280">前滚翻与起身</th>
+<th align="center" width="280">桌面行走</th>
 </tr>
 <tr>
-<td align="center" valign="middle"><a href="assets/demos/2026-10-24-roll-and-rise.mp4"><img src="assets/demos/2026-10-24-roll-and-rise.gif" alt="实机完成前滚翻后重新站起" width="260"></a></td>
-<td align="center" valign="middle"><a href="assets/demos/2026-10-24-walking.mp4"><img src="assets/demos/2026-10-24-walking.gif" alt="飞特版鸭子在桌面上迈步行走" width="400"></a></td>
+<td align="center" valign="middle" width="280"><a href="assets/demos/2026-12-07-handstand.mp4"><img src="assets/demos/2026-12-07-handstand.gif" alt="飞特版鸭子头部着地倒立，双脚抬起保持平衡" width="260"></a></td>
+<td align="center" valign="middle" width="280"><a href="assets/demos/2026-12-07-jumping.mp4"><img src="assets/demos/2026-12-07-jumping.gif" alt="飞特版鸭子在垫子上起跳并落地" width="260"></a></td>
+<td align="center" valign="middle" width="280"><a href="assets/demos/2026-10-24-roll-and-rise.mp4"><img src="assets/demos/2026-10-24-roll-and-rise.gif" alt="实机完成前滚翻后重新站起" width="260"></a></td>
+<td align="center" valign="middle" width="280"><a href="assets/demos/2026-10-24-walking.mp4"><img src="assets/demos/2026-10-24-walking.gif" alt="飞特版鸭子在桌面上迈步行走" width="260"></a></td>
 </tr>
 <tr>
-<td align="center"><a href="assets/demos/2026-10-24-roll-and-rise.mp4">完整 MP4 · 约 8 秒</a></td>
-<td align="center"><a href="assets/demos/2026-10-24-walking.mp4">完整 MP4 · 约 6 秒</a></td>
+<td align="center" nowrap><a href="assets/demos/2026-12-07-handstand.mp4">点击查看完整视频（MP4，约 6 秒）</a></td>
+<td align="center" nowrap><a href="assets/demos/2026-12-07-jumping.mp4">点击查看完整视频（MP4，约 6 秒）</a></td>
+<td align="center" nowrap><a href="assets/demos/2026-10-24-roll-and-rise.mp4">点击查看完整视频（MP4，约 8 秒）</a></td>
+<td align="center" nowrap><a href="assets/demos/2026-10-24-walking.mp4">点击查看完整视频（MP4，约 6 秒）</a></td>
 </tr>
 </table>
 
-动图为无声预览，MP4 保留完整画面和声音。
+左右滑动查看更多动作。动图为无声预览，点击动图或 MP4 链接查看完整画面和声音。
 
 **[按主板下载镜像](#按主板下载镜像)** · **[首次使用指南（PDF / 网页）](docs/上手指南/README.md)** · **[CAD 与打印件（飞特轮滑件 11-19 更新）](https://github.com/fanhao375/microduck-replica-cad#下载)** · **[保姆级教程](#-保姆级视频教程)** · **[BOM 采购清单](BOM/README.md)** · **[硬件工程](hardware/README.md)**
 
@@ -124,11 +131,11 @@
 
 先按舵机版本选择打印资料，再准备对应的外购件。
 
-| 资料             | 适用版本            | 入口                                                                                                                                                           |
-| ---------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **打印件与 CAD** | **飞特 HD-1910**    | [进入飞特版专区](https://github.com/fanhao375/microduck-replica-cad#飞特-hd-1910-打印资料)：打印工程、CAD 源文件和更新说明                                     |
-| **打印件与 CAD** | **Dynamixel XL330** | [进入 XL330 版专区](https://github.com/fanhao375/microduck-replica-cad#dynamixel-xl330-打印资料)：对应版本的 CAD 源文件与打印说明                              |
-| **装配采购清单** | **飞特 HD-1910**    | **[在线预览](BOM/README.md)** · **[下载 Excel](BOM/装配BOM-机械行者Robo-2026-10-23-带采购链接.xlsx)**：机械行者Robo整理，2026-10-23 版，含数量、材料和采购链接 |
+| 资料 | 适用版本 | 入口 |
+|---|---|---|
+| **打印件与 CAD** | **飞特 HD-1910** | [进入飞特版专区](https://github.com/fanhao375/microduck-replica-cad#飞特-hd-1910-打印资料)：打印工程、CAD 源文件和更新说明 |
+| **打印件与 CAD** | **Dynamixel XL330** | [进入 XL330 版专区](https://github.com/fanhao375/microduck-replica-cad#dynamixel-xl330-打印资料)：对应版本的 CAD 源文件与打印说明 |
+| **装配采购清单** | **飞特 HD-1910** | **[在线预览](BOM/README.md)** · **[下载 Excel](BOM/装配BOM-机械行者Robo-2026-11-02-带采购链接.xlsx)**：机械行者Robo整理，2026-11-02 版（12-07 同步），33 项打印件、23 项外购件，含规格和采购链接 |
 
 两种舵机的配合件不能混用。打印文件的具体版本和更新日期在 CAD 仓库对应专区维护；这份采购清单按飞特方案整理，XL330 的舵机及配套电控需另行核对。
 
@@ -144,7 +151,11 @@
 
 ## 现在做到哪了
 
-截至 **2026-10-25**，**飞特版整机复刻、首次上手与实机运动链路已跑通**。下面介绍各部分成果与后续拓展项目，具体测试范围及历史过程见[更新记录](docs/历史更新.md)。
+**当前状态（2026-12-07 核对）：飞特 HD-1910 + Radxa ZERO 3W 整机复刻已完成，首次上手与实机运动链路已跑通。** 本页已有行走、前滚翻起身、倒立和跳跃的[实拍视频](#鸭子现在的样子)。新组装的第三只鸭子于 2026-10-21 晚完成烧卡、配网、标定、配手柄、急停到站立行走的完整流程，见[实机记录](docs/历史更新.md#最近更新)。
+
+**复刻成果包括**整机机械与接线资料、装配 BOM、可烧录镜像、Studio 网页中控及手柄控制。运行时和模型的上游来源与许可见[署名说明](NOTICE.md)。自训策略、其他主板移植和新增可选功能按各自页面记录验证范围；这些是后续开发项目。
+
+[历史更新](docs/历史更新.md)和[早期研究记录](PROGRESS.md)保留当时的故障与待办，旧日期的“未完成”描述仅代表当时版本。各次软件、镜像及硬件修订的验收结果仍需查看对应记录。
 
 ---
 
@@ -177,7 +188,7 @@
 
 ## 🕺 动作库 · 动作广场
 
-鸭子能做的动作都放在 **[动作广场](https://fanhao375.github.io/microduck-replica/motion-plaza/)**：每个动作有仿真预览、关键帧、来源和许可，能直接下载动作包。现在收录 8 个：出厂的前滚翻、踢左脚、踢右脚、捡东西、坐下 / 站起，加上走路、深蹲和群友投稿的抖一抖；还在训练的动作也列在「在路上」里。
+鸭子能做的动作都放在 **[动作广场](https://fanhao375.github.io/microduck-replica/motion-plaza/)**：每个动作有仿真预览、关键帧、来源和许可，能直接下载动作包。现在收录 10 个：出厂的前滚翻、踢左脚、踢右脚、捡东西、坐下 / 站起，加上走路、深蹲、群友投稿的抖一抖，以及 2026.12.8 软件自带的倒立和跳跃；还在训练的动作也列在「在路上」里。
 
 <p align="center"><a href="https://fanhao375.github.io/microduck-replica/motion-plaza/"><img src="assets/motion-plaza-20261125.webp" alt="Microduck 动作广场：首页和全部动作，自动横滑" width="920"></a><br><sub>首页和「全部动作」自动轮换，点图进入动作广场</sub></p>
 
@@ -194,9 +205,9 @@
 | 需要什么                             | 入口                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **飞特 HD-1910 轮滑件 · 2026-11-19** | 机械行者Robo 更新了打印工程。两侧共用同款滑轮支架，打印 2 个。4 个合体轮胎排在第 6 盘，用 TPU 打印。[下载 Bambu Studio 3MF](https://raw.githubusercontent.com/fanhao375/microduck-replica-cad/2dd453f467af0469afb10a042f3cc02accc59bf3/%E6%89%93%E5%8D%B0/microduck-%E9%A3%9E%E7%89%B9%E7%89%88-BambuStudio2026-11-19.3mf) · [MakerWorld 飞特版主页](https://makerworld.com.cn/zh/models/2963569-microduck#profileId-3478428) |
-| **模型与打印资料**                   | **[飞特 HD-1910 专区](https://github.com/fanhao375/microduck-replica-cad#飞特-hd-1910-打印资料)** · **[XL330 专区](https://github.com/fanhao375/microduck-replica-cad#dynamixel-xl330-打印资料)**                                                                                                                                                                                                                             |
-| **装配教程**                         | **[装配说明书 PDF](https://github.com/fanhao375/microduck-replica-cad/blob/master/安装说明书/microduck装配安装说明书.pdf)** · **[分集视频](#-保姆级视频教程)**；两版按对应结构件装配                                                                                                                                                                                                                                            |
-| **采购清单**                         | **[BOM 在线预览](BOM/README.md)** · **[下载 Excel](BOM/装配BOM-机械行者Robo-2026-10-23-带采购链接.xlsx)**：2026-10-23 飞特版，XL330 的舵机及配套电控需另行核对                                                                                                                                                                                                                                                                |
+| **模型与打印资料** | **[飞特 HD-1910 专区](https://github.com/fanhao375/microduck-replica-cad#飞特-hd-1910-打印资料)** · **[XL330 专区](https://github.com/fanhao375/microduck-replica-cad#dynamixel-xl330-打印资料)** |
+| **装配教程** | **[装配说明书 PDF](https://github.com/fanhao375/microduck-replica-cad/blob/master/安装说明书/microduck装配安装说明书.pdf)** · **[分集视频](#-保姆级视频教程)**；两版按对应结构件装配 |
+| **采购清单** | **[BOM 在线预览](BOM/README.md)** · **[下载 Excel](BOM/装配BOM-机械行者Robo-2026-11-02-带采购链接.xlsx)**：2026-11-02 飞特版（12-07 同步），XL330 的舵机及配套电控需另行核对 |
 
 [CAD 仓库与最新发布](https://github.com/fanhao375/microduck-replica-cad/releases) · [构建记录](构建日志.md)
 
