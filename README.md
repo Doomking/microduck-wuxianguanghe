@@ -105,7 +105,7 @@
 
 ## 📺 保姆级视频教程
 
-**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-10 已更新 1 集（录制账号的二维码见上文[关注我](#关注我)）：
+**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-11 已更新 2 集（录制账号的二维码见上文[关注我](#关注我)）：
 
 <table>
 <thead>
@@ -119,8 +119,14 @@
 <td nowrap><a href="https://www.bilibili.com/video/BV1HMCJzDEx4/">B 站</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV16mC4zTEAp/">第 2 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV16mC4zTEAp/">组装脚踝</a>：整个组装里最难、也最容易弄坏结构件的一步。左右脚踝从轴承安装、小腿连接，到舵机压入、脚部固定，最后套上 TPU 鞋套；全程要反复用开水软化打印件，千万别硬推。舵机编号别记反：右脚 14 号、左脚 24 号，螺丝也不能用太长。</td>
+<td nowrap>3:09</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV16mC4zTEAp/">B 站</a></td>
+</tr>
+<tr>
 <td nowrap>下一集</td>
-<td>装脚踝，正式进入组装环节。</td>
+<td>组装腿部，从脚踝继续往上。</td>
 <td nowrap>待更新</td>
 <td>—</td>
 </tr>

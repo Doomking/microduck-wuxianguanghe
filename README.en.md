@@ -103,7 +103,7 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ## 📺 Step-by-step video tutorials
 
-**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 1 episode published as of 2026-12-10 (QR codes for the recording account are in [Follow me](#follow-me) above):
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 2 episodes published as of 2026-12-11 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
@@ -117,8 +117,14 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 <td nowrap><a href="https://www.bilibili.com/video/BV1HMCJzDEx4/">Bilibili</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV16mC4zTEAp/">2</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV16mC4zTEAp/">Ankle assembly</a>: the hardest step of the build and the easiest place to break a printed part. Both ankles are assembled — bearings, lower-leg connection, pressing the servos in, fixing the feet, then the TPU shoe covers. The parts have to be softened in boiling water repeatedly; never force them. Servo numbers must not be mixed up: 14 for the right ankle, 24 for the left, and the screws must not be too long.</td>
+<td nowrap>3:09</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV16mC4zTEAp/">Bilibili</a></td>
+</tr>
+<tr>
 <td nowrap>Next</td>
-<td>Ankle assembly — the build itself starts there.</td>
+<td>Leg assembly, continuing upward from the ankles.</td>
 <td nowrap>TBA</td>
 <td>—</td>
 </tr>
