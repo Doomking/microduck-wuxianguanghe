@@ -105,7 +105,7 @@
 
 ## 📺 保姆级视频教程
 
-**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-12 已更新 3 集（录制账号的二维码见上文[关注我](#关注我)）：
+**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-13 已更新 4 集（录制账号的二维码见上文[关注我](#关注我)）：
 
 <table>
 <thead>
@@ -126,13 +126,19 @@
 </tr>
 <tr>
 <td nowrap><a href="https://www.bilibili.com/video/BV156ywzfEng/">第 3 集</a></td>
-<td width="420"><a href="https://www.bilibili.com/video/BV156ywzfEng/">组装腿部</a>：接着脚踝往上装，大腿舵机安装、小腿连接、大小轴承和连接杆固定一路走完。每腿再装 4 颗舵机（髋部 yaw / roll / pitch 加膝），左右腿编号不通用；L 型铝合金件的方向辨别、舵机走线、M2×5 与 M2×6 螺丝各用在哪里都点到了。最容易出错的是左右腿的对称关系和轴承安装。</td>
+<td width="420"><a href="https://www.bilibili.com/video/BV156ywzfEng/">组装腿部</a>：接着脚踝往上装，大腿舵机安装、小腿连接、大小轴承和连接杆固定一路走完。本集再装 4 颗腿部舵机（左右腿各 2 颗），编号不通用；L 型铝合金件的方向辨别、舵机走线、M2×5 与 M2×6 螺丝各用在哪里都点到了。最容易出错的是左右腿的对称关系和轴承安装。</td>
 <td nowrap>3:44</td>
 <td nowrap><a href="https://www.bilibili.com/video/BV156ywzfEng/">B 站</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1eeC2zUEiz/">第 4 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1eeC2zUEiz/">组装髋部</a>：4 颗舵机、铝合金支架、旋转结构件和轴承，把左右两条腿连成一个整体。左右舵机编号不能装反，轴承要正确入位；结构件上的凸起如果太紧，可以适当打磨。这一集做完，腿部 10 颗舵机（右腿 10–14、左腿 20–24）全部装完，下肢框架基本成形。</td>
+<td nowrap>2:44</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1eeC2zUEiz/">B 站</a></td>
+</tr>
+<tr>
 <td nowrap>下一集</td>
-<td>组装髋部，身体结构开始合拢。</td>
+<td>腿部接线，线束开始上路。</td>
 <td nowrap>待更新</td>
 <td>—</td>
 </tr>

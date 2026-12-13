@@ -103,7 +103,7 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ## 📺 Step-by-step video tutorials
 
-**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 3 episodes published as of 2026-12-12 (QR codes for the recording account are in [Follow me](#follow-me) above):
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 4 episodes published as of 2026-12-13 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
@@ -124,13 +124,19 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 </tr>
 <tr>
 <td nowrap><a href="https://www.bilibili.com/video/BV156ywzfEng/">3</a></td>
-<td width="420"><a href="https://www.bilibili.com/video/BV156ywzfEng/">Leg assembly</a>: continuing up from the ankles — mounting the thigh servos, joining the shins, and fitting the bearings and tie rods. Four more servos go into each leg (hip yaw, hip roll, hip pitch and knee), numbered separately for the left and the right. The video also covers which way the L-shaped aluminium brackets face, how the servo leads are routed, and where M2×5 versus M2×6 screws belong. The left-right symmetry and the bearing fit are where mistakes happen most.</td>
+<td width="420"><a href="https://www.bilibili.com/video/BV156ywzfEng/">Leg assembly</a>: continuing up from the ankles — mounting the thigh servos, joining the shins, and fitting the bearings and tie rods. Four more servos go in, two per leg, numbered separately for the left and the right. The video also covers which way the L-shaped aluminium brackets face, how the servo leads are routed, and where M2×5 versus M2×6 screws belong. The left-right symmetry and the bearing fit are where mistakes happen most.</td>
 <td nowrap>3:44</td>
 <td nowrap><a href="https://www.bilibili.com/video/BV156ywzfEng/">Bilibili</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1eeC2zUEiz/">4</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1eeC2zUEiz/">Hip assembly</a>: four servos, aluminium brackets, the rotating parts and bearings join the two legs into one frame. Left and right servo numbers must not be swapped, bearings have to seat properly, and a printed part with a proud boss can be sanded if it fits too tightly. With this episode all 10 leg servos are in (right leg 10–14, left leg 20–24) and the lower body frame is essentially complete.</td>
+<td nowrap>2:44</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1eeC2zUEiz/">Bilibili</a></td>
+</tr>
+<tr>
 <td nowrap>Next</td>
-<td>Hip assembly — the body starts coming together.</td>
+<td>Leg wiring — the harness starts to route.</td>
 <td nowrap>TBA</td>
 <td>—</td>
 </tr>
