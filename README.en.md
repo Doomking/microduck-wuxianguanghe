@@ -103,7 +103,7 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ## 📺 Step-by-step video tutorials
 
-**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 4 episodes published as of 2026-12-13 (QR codes for the recording account are in [Follow me](#follow-me) above):
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 5 episodes published as of 2026-12-14 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
@@ -135,8 +135,14 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 <td nowrap><a href="https://www.bilibili.com/video/BV1eeC2zUEiz/">Bilibili</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1THCRzfELd/">5</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1THCRzfELd/">Leg wiring</a>: eight servo leads daisy-chain the servos on each leg in number order — right leg 14→10, left leg 24→20, and the order must not be reversed. Two holes in the structural parts have to be threaded, otherwise the leads get pulled as the servos turn and the joints bind. No tools and no screws for this one — the easiest step of the build. With both legs wired, the lower-body harness is in place.</td>
+<td nowrap>1:37</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1THCRzfELd/">Bilibili</a></td>
+</tr>
+<tr>
 <td nowrap>Next</td>
-<td>Leg wiring — the harness starts to route.</td>
+<td>IMU module — and it has to be connected before the first boot.</td>
 <td nowrap>TBA</td>
 <td>—</td>
 </tr>

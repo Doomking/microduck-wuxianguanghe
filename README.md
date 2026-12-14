@@ -105,7 +105,7 @@
 
 ## 📺 保姆级视频教程
 
-**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-13 已更新 4 集（录制账号的二维码见上文[关注我](#关注我)）：
+**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-14 已更新 5 集（录制账号的二维码见上文[关注我](#关注我)）：
 
 <table>
 <thead>
@@ -137,8 +137,14 @@
 <td nowrap><a href="https://www.bilibili.com/video/BV1eeC2zUEiz/">B 站</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1THCRzfELd/">第 5 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1THCRzfELd/">腿部接线</a>：8 根舵机连接线，把两条腿上的舵机按编号依次串联——右腿 14→10、左腿 24→20，顺序别接反；结构件上有两处穿孔一定要把线穿过去，否则舵机转动时会牵扯线材造成卡顿。全程不用工具、不拧螺丝，是整套装机里最轻松的一步。两条腿接完，下肢的线就到位了。</td>
+<td nowrap>1:37</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1THCRzfELd/">B 站</a></td>
+</tr>
+<tr>
 <td nowrap>下一集</td>
-<td>腿部接线，线束开始上路。</td>
+<td>安装 IMU 模块——按红线要求，IMU 必须在首次开机前接好。</td>
 <td nowrap>待更新</td>
 <td>—</td>
 </tr>
