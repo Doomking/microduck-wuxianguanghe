@@ -105,7 +105,7 @@
 
 ## 📺 保姆级视频教程
 
-**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-14 已更新 5 集（录制账号的二维码见上文[关注我](#关注我)）：
+**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-15 已更新 6 集（录制账号的二维码见上文[关注我](#关注我)）：
 
 <table>
 <thead>
@@ -143,8 +143,14 @@
 <td nowrap><a href="https://www.bilibili.com/video/BV1THCRzfELd/">B 站</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1CPUTzYE7E/">第 6 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1CPUTzYE7E/">安装 IMU</a>：姿态传感器固定到电池仓结构件上，分接线、对准位置、螺丝固定三步，全程不到一分钟。<strong>连接线一定要朝上</strong>，装位在电池仓下半部分、两个螺柱下方；用舵机自带的小螺丝固定，别拧太紧，否则 3D 打印件容易滑牙。这一步也是硬件红线之一——IMU 必须在首次开机前接好。</td>
+<td nowrap>0:54</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1CPUTzYE7E/">B 站</a></td>
+</tr>
+<tr>
 <td nowrap>下一集</td>
-<td>安装 IMU 模块——按红线要求，IMU 必须在首次开机前接好。</td>
+<td>组装电池仓和分线板。</td>
 <td nowrap>待更新</td>
 <td>—</td>
 </tr>

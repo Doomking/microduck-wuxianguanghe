@@ -103,7 +103,7 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ## 📺 Step-by-step video tutorials
 
-**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 5 episodes published as of 2026-12-14 (QR codes for the recording account are in [Follow me](#follow-me) above):
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 6 episodes published as of 2026-12-15 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
@@ -141,8 +141,14 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 <td nowrap><a href="https://www.bilibili.com/video/BV1THCRzfELd/">Bilibili</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1CPUTzYE7E/">6</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1CPUTzYE7E/">IMU installation</a>: the attitude sensor gets fixed to the battery-bay structural part in three steps — connect, align, screw — in under a minute. <strong>The IMU lead must point upwards</strong>, and the module sits low in the bay under the two standoffs. Use one of the small screws that come with the servos and do not overtighten it, or the printed part will strip. This is also one of the project's hard requirements: the IMU has to be connected before the first boot.</td>
+<td nowrap>0:54</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1CPUTzYE7E/">Bilibili</a></td>
+</tr>
+<tr>
 <td nowrap>Next</td>
-<td>IMU module — and it has to be connected before the first boot.</td>
+<td>Battery bay and hub board.</td>
 <td nowrap>TBA</td>
 <td>—</td>
 </tr>
