@@ -105,7 +105,7 @@
 
 ## 📺 保姆级视频教程
 
-**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-15 已更新 6 集（录制账号的二维码见上文[关注我](#关注我)）：
+**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-16 已更新 7 集（录制账号的二维码见上文[关注我](#关注我)）：
 
 <table>
 <thead>
@@ -149,8 +149,14 @@
 <td nowrap><a href="https://www.bilibili.com/video/BV1CPUTzYE7E/">B 站</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV16qmmzuEJu/">第 7 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV16qmmzuEJu/">组装电池仓和分线板</a>：躯干合拢，分五步——装分线板和电池触点、连接舵机与 IMU、安装电池仓、合上髋部外壳、装腿部外壳；上一集装好 IMU 的电池仓，在这一集和髋部连成一体。<strong>分线板建议用平头螺丝固定</strong>，否则顶起来会影响后面颈部的安装；前方线束要整理好，别妨碍颈部舵机转动。这一集做完，供电和总线都到位了。</td>
+<td nowrap>4:06</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV16qmmzuEJu/">B 站</a></td>
+</tr>
+<tr>
 <td nowrap>下一集</td>
-<td>组装电池仓和分线板。</td>
+<td>组装颈部。</td>
 <td nowrap>待更新</td>
 <td>—</td>
 </tr>

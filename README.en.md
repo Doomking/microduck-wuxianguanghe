@@ -103,7 +103,7 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ## 📺 Step-by-step video tutorials
 
-**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 6 episodes published as of 2026-12-15 (QR codes for the recording account are in [Follow me](#follow-me) above):
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 7 episodes published as of 2026-12-16 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
@@ -147,8 +147,14 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 <td nowrap><a href="https://www.bilibili.com/video/BV1CPUTzYE7E/">Bilibili</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV16qmmzuEJu/">7</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV16qmmzuEJu/">Battery bay and hub</a>: the torso comes together in five steps — fitting the hub board and battery contacts, connecting the servos and the IMU, installing the battery bay, closing the hip shell, then fitting the leg shells. The battery bay from the previous episode joins the hips here. <strong>Use flat-head screws for the hub board</strong>; protruding heads interfere with the neck assembly later, and the wiring at the front has to be tidied so it does not obstruct the neck servos. With this episode done, power and the servo bus are both in place.</td>
+<td nowrap>4:06</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV16qmmzuEJu/">Bilibili</a></td>
+</tr>
+<tr>
 <td nowrap>Next</td>
-<td>Battery bay and hub board.</td>
+<td>Neck assembly.</td>
 <td nowrap>TBA</td>
 <td>—</td>
 </tr>
