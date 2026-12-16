@@ -2,9 +2,11 @@
 
 **简体中文** · [English](README.en.md)
 
-> **Fork 说明**：本仓库（`microduck-wuxianguanghe`）是 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) 的个人 fork，已同步至上游最新 `c7214f4`（2026-12-10，含 2026.12.5 / 2026.12.8 发布）。
+> **Fork 说明**：本仓库（`microduck-wuxianguanghe`）是 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) 的个人 fork，已同步至上游最新 `fa53d8a`（2026-12-16）。
 
 基于 [Pollen Robotics Microduck](https://pollen-robotics.com/microduck/) 的第三方整机复刻项目。**飞特 HD-1910 + Radxa ZERO 3W 主线已完成整机复刻并通过实机验证**，提供采购、打印、装配、标定、控制和训练资料。[查看实机动作](#鸭子现在的样子) · [当前完成范围](#现在做到哪了)。
+
+**[下载《MicroDuck 安装指导书》PDF](https://github.com/fanhao375/microduck-replica/raw/refs/heads/master/docs/MicroDuck-Installation-Guide.pdf)**（机械行者 · 2026-12-14 · 24 页，约 28 MB） · [观看保姆级教程](#-保姆级视频教程)
 
 ## 按主板下载镜像
 
