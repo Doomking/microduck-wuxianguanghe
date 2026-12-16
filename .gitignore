@@ -14,3 +14,10 @@ analysis-output/
 
 # Local developer tool settings.
 .claude/
+
+# macOS Finder metadata.
+.DS_Store
+
+# Lock / backup files EasyEDA Pro and Office write just by opening a project.
+~$*
+*.bak

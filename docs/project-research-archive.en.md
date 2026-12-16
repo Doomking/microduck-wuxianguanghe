@@ -58,9 +58,9 @@ passive linkage and never enters the action space.
 
 ## 📋 Bill of Materials
 
-**Feetech build · compiled by 机械行者Robo · 2026-10-23: 33 printed items and 23 purchased items.** Includes materials, quantities, recorded prices and purchase links. XL330 servos and associated electronics need separate checks.
+**Feetech build · compiled by 机械行者Robo · 2026-11-02: 33 printed items and 23 purchased items.** Includes materials, quantities, recorded prices and purchase links. XL330 servos and associated electronics need separate checks.
 
-**[Online preview](../BOM/README.md)** · **[Download the complete Excel file](../BOM/装配BOM-机械行者Robo-2026-10-23-带采购链接.xlsx)**. The same version is also provided in the CAD repository.
+**[Online preview](../BOM/README.md)** · **[Download the complete Excel file](../BOM/装配BOM-机械行者Robo-2026-11-02-带采购链接.xlsx)**. The same version is also provided in the CAD repository.
 
 The [early reverse-engineered parts estimate](../BOM.en.md) remains available as historical reference; use the current assembly shopping list above when preparing a build.
 
@@ -75,7 +75,7 @@ The [early reverse-engineered parts estimate](../BOM.en.md) remains available as
 
 The old `print/` parts and `cad/` assembly STLs came from upstream simulation geometry and did not include the physical CAD changes. Those files have been removed; the directories now contain download pointers. **Do not mix the two servo versions or print simulation/web-viewer meshes from this repository.**
 
-See the respective CAD sections for file versions, changes and printing methods, and the [printing notes](../print/README.en.md) for general guidance. CAD modelling and assembly documentation are by **机械行者Robo**, with attribution and licensing in the CAD repository. The [assembly videos](../README.en.md#-assembly-videos) walk through the build.
+See the respective CAD sections for file versions, changes and printing methods, and the [printing notes](../print/README.en.md) for general guidance. CAD modelling and assembly documentation are by **机械行者Robo**, with attribution and licensing in the CAD repository. The [step-by-step video tutorials](../README.en.md#-step-by-step-video-tutorials) walk through the build.
 
 ---
 
