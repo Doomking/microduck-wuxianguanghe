@@ -107,7 +107,7 @@
 
 ## 📺 保姆级视频教程
 
-**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-16 已更新 7 集（录制账号的二维码见上文[关注我](#关注我)）：
+**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-17 已更新 8 集（录制账号的二维码见上文[关注我](#关注我)）：
 
 <table>
 <thead>
@@ -157,8 +157,14 @@
 <td nowrap><a href="https://www.bilibili.com/video/BV16qmmzuEJu/">B 站</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1r9mZzME14/">第 8 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1r9mZzME14/">组装颈部</a>：用 30 号、31 号两颗舵机拼出颈部，再与髋部连接。三个易错点：两颗舵机的<strong>主舵盘朝向</strong>、颈部与左腿的相对位置，以及舵机和线束之间的活动间隙；装完用手把颈部活动一遍，确认分线板螺丝和连接线都不干涉。这一集做完，颈部与躯干连成一体了。</td>
+<td nowrap>2:47</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1r9mZzME14/">B 站</a></td>
+</tr>
+<tr>
 <td nowrap>下一集</td>
-<td>组装颈部。</td>
+<td>组装头部。</td>
 <td nowrap>待更新</td>
 <td>—</td>
 </tr>

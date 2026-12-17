@@ -110,7 +110,7 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ## 📺 Step-by-step video tutorials
 
-**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 7 episodes published as of 2026-12-16 (QR codes for the recording account are in [Follow me](#follow-me) above):
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 8 episodes published as of 2026-12-17 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
@@ -160,8 +160,14 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 <td nowrap><a href="https://www.bilibili.com/video/BV16qmmzuEJu/">Bilibili</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1r9mZzME14/">8</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1r9mZzME14/">Neck assembly</a>: servos 30 and 31 build the neck, which is then joined to the hips. Three things to get right: the <strong>orientation of the main servo horns</strong>, the neck's position relative to the left leg, and the clearance between the servos and the wiring. Once it is fitted, move the neck through its range by hand to check that the hub board screws and leads do not get in the way. With this episode done, the neck is joined to the body.</td>
+<td nowrap>2:47</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1r9mZzME14/">Bilibili</a></td>
+</tr>
+<tr>
 <td nowrap>Next</td>
-<td>Neck assembly.</td>
+<td>Head assembly.</td>
 <td nowrap>TBA</td>
 <td>—</td>
 </tr>
