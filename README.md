@@ -107,7 +107,7 @@
 
 ## 📺 保姆级视频教程
 
-**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-17 已更新 8 集（录制账号的二维码见上文[关注我](#关注我)）：
+**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-18 已更新 9 集（录制账号的二维码见上文[关注我](#关注我)）：
 
 <table>
 <thead>
@@ -163,8 +163,14 @@
 <td nowrap><a href="https://www.bilibili.com/video/BV1r9mZzME14/">B 站</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1VRUYzsEKK/">第 9 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1VRUYzsEKK/">组装头部</a>：分四步——装 32 号和 33 号舵机、装 34 号舵机和固定板、装嘴部、把头部和颈部连起来。几个细节：<strong>舵机装之前先拆掉副舵盘</strong>，大、小轴承都要装到位，<strong>34 号舵机的主舵盘朝向外侧</strong>，线束要提前接好并预留穿线空间。这一集做完，15 颗舵机（腿 10 颗 + 颈头嘴 30–34）全部装完，机器鸭的头部成形了。</td>
+<td nowrap>4:04</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1VRUYzsEKK/">B 站</a></td>
+</tr>
+<tr>
 <td nowrap>下一集</td>
-<td>组装头部。</td>
+<td>整机舵机校准——从装配进入调试。</td>
 <td nowrap>待更新</td>
 <td>—</td>
 </tr>

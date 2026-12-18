@@ -110,7 +110,7 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ## 📺 Step-by-step video tutorials
 
-**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 8 episodes published as of 2026-12-17 (QR codes for the recording account are in [Follow me](#follow-me) above):
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 9 episodes published as of 2026-12-18 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
@@ -166,8 +166,14 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 <td nowrap><a href="https://www.bilibili.com/video/BV1r9mZzME14/">Bilibili</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1VRUYzsEKK/">9</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1VRUYzsEKK/">Head assembly</a>: four steps — fitting servos 32 and 33, then servo 34 with its mounting plate, then the mouth, and finally joining the head to the neck. Details that matter: <strong>remove the secondary servo horn before fitting each servo</strong>, seat both the large and small bearings, <strong>point the main horn of servo 34 outwards</strong>, and connect the harness in advance while leaving room to route the cable. With this episode all 15 servos are installed (10 in the legs plus 30–34 for the neck, head and mouth) and the head is complete.</td>
+<td nowrap>4:04</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1VRUYzsEKK/">Bilibili</a></td>
+</tr>
+<tr>
 <td nowrap>Next</td>
-<td>Head assembly.</td>
+<td>Full servo calibration — the build moves into tuning.</td>
 <td nowrap>TBA</td>
 <td>—</td>
 </tr>
