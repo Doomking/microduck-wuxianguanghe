@@ -6,10 +6,10 @@
 ## 现状（阶段 1＋2＋3 核心，仿真验证）
 
 - `duck_voice.py`：纯逻辑（`test_duck_voice.py`，14 项）——响应分流、固定短语映射、手柄活跃仲裁、WSS 协议消息、配置读取。
-- `voice_tools.py`：**受控工具执行器**（`test_voice_tools.py`，11 项）——活跃手柄仲裁、模式/扭矩守卫、
-  工具→robotd RPC、卸力回读确认、关机维护守卫。
+- `voice_tools.py`：**受控工具执行器**（`test_voice_tools.py`）——活跃手柄仲裁、模式/扭矩守卫、
+  工具→robotd RPC、卸力回读确认、关机维护守卫、叫声与嘴巴张合、音量控制。
 - `voice_client.py`：**WSS 客户端＋会话编排**——RealtimeClient（websockets）＋VoiceSession（建会话/执行工具/响应分流）。
-- `mock_realtime.py`＋`test_voice_session.py`：**仿真台**（5 项）——mock 千问 WSS＋假 robot，无真云端/真鸭子
+- `mock_realtime.py`＋`test_voice_session.py`：**仿真台**——mock 千问 WSS＋假 robot，无真云端/真鸭子
   跑通「建会话→前进→固定短语并抑制模型音频」「对话→模型音频」「手柄活跃→让位」「卸力→回读＋固定短语」。
 - `voice_avoid.py`：**本地避障反射**（`test_voice_avoid.py`，35 项）——ToF 中心 2×2 与邻域比**局部凸出**→停，
   中心代表值取**第 2 小**（至少两格同意，拒单格串扰毛刺），NPU `region=center` 补盲；命令否决走
@@ -20,8 +20,17 @@
 - `voice_tof.py`＋`tof_probe.py`：订阅 tofd `tof.stream` 出 8×8 帧（`status`＋盲区过滤，`test_voice_tof.py` 8 项）；
   `tof_probe.py` 是真机分区标定探针——采基线后手放正前方，直接吐 `DUCK_AVOID_FRONT/RING`（`test_tof_probe.py` 6 项）。
 - `duck-voice.service`：systemd 单元（集成后启用）。
+- `voice_volume.py`：**语音音量**（`test_voice_volume.py`，15 项）——逻辑 0–100 映射到喇叭真正在的 **Line 链路**：
+  `PCM 127`（数字级恒最大）＋`Line DAC 0–118`（0 dB @118）＋`Line Playback Volume 0–9`（+9 dB @9），
+  绝不改麦克风 PGA；`set/up/down/mute/unmute`；状态原子写 `/var/lib/duck-voice/volume.json`
+  （systemd `StateDirectory=duck-voice`），重启 `prepare()` 恢复；硬件/文件失败回滚。
+  **0–100 的 100 就是硬件上限**（与开机脚本 `aic3104-init.sh` 的 127/118/9 一致）；真实千问 Tina 语音源响度低、能量集中在约 565 Hz，小喇叭上还要做播放端 DSP——`voice_runtime.py` 默认 100 Hz 高通＋1.6 kHz `+4 dB` / 3.2 kHz `+3 dB` presence EQ＋`+10 dB` 增益，72% ceiling 以上用 `tanh` 软限幅；流式回复跨 chunk 保留滤波状态，`DUCK_VOICE_PLAY_GAIN_DB=0` 时完全绕过，只作用于 duck-voice 语音。真机同位置回录：真实千问旧 +6 dB 为 `−23.9 LUFS`，新 DSP 为 `−18.3 LUFS`（约 `+5.6 LU`），True Peak `≤0 dBFS`、无硬削波。
+  > 真机声学环路实测（2026-12-20）：喇叭功放挂 codec 的 LEFT_LOP/RIGHT_LOP，只有 Line 这路控件改变响度；
+  > HP/HPCOM 那组全归零回录音量不变（6955→6960），Line 全归零掉约 48 dB（6955→13.5）。**之前只写 HP 的版本等于空拧**。
+- 叫声与嘴巴：`duck_sound` 每次只响一次（`chirp` 叫一声 / `alarm` 喊一声），成功后后台 `robot.mouth` 通知张合、结束必合嘴，
+  不触发模型语音；叫声上行静音窗口防回声自激。音量/叫声/常见口令有 `motion_intent.py` 本地兜底。
 
-**合计 141 项测试，132 项本机通过**（`test_voice_session.py` 9 项要绑回环端口，受限沙箱里会报 `PermissionError`，真机/正常开发机可跑）。
+**合计 220 项测试，全部本机通过**（`test_voice_session.py` 要绑回环端口，受限沙箱里会报 `PermissionError`，真机/正常开发机可跑）。
 仿真验「对不对」；真机/真云端验「好不好」。
 
 ## 集成点（阶段 2/3）
@@ -43,6 +52,6 @@ Studio「设置 → 端到端语音」填 API 地址/Key/模型/系统 Prompt/�
 ## 测试
 
 ```sh
-cd software/duck-voice && python3 -m unittest test_duck_voice test_voice_tools test_voice_avoid test_voice_session -v
+cd software/duck-voice && python3 -m unittest discover -s . -p 'test_*.py' -v
 # 链路仿真需绑定本地 WebSocket 端口（沙箱外运行）。
 ```

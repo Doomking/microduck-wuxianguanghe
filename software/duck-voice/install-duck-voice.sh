@@ -31,7 +31,7 @@ done
 [ -n "$IP" ] || { echo "用法：sh install-duck-voice.sh <鸭子IP> [release公钥.pub] [--dry-run] [--start]" >&2; exit 2; }
 
 # 运行文件白名单（与 updater/package.py DUCK_VOICE 一致；不含测试/mock/README）。
-MODULES="duck_voice.py voice_tools.py voice_client.py voice_avoid.py voice_runtime.py voice_arbiter.py voice_denoise.py voice_gate.py voice_camera.py voice_tof.py motion_intent.py tof_probe.py"
+MODULES="duck_voice.py voice_tools.py voice_client.py voice_avoid.py voice_runtime.py voice_arbiter.py voice_denoise.py voice_gate.py voice_camera.py voice_tof.py voice_volume.py motion_intent.py tof_probe.py"
 REMOTE_DIR=/opt/duck-voice
 UNIT_PATH=/etc/systemd/system/duck-voice.service
 
@@ -47,6 +47,8 @@ Wants=microduck-studio.service
 Type=simple
 User=radxa
 SupplementaryGroups=audio input robot
+StateDirectory=duck-voice
+StateDirectoryMode=0700
 Environment=PYTHONUNBUFFERED=1
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
@@ -133,7 +135,7 @@ cd /tmp
 mkdir -p /tmp/duck-voice-install
 tar -xzf /tmp/duck-voice-install.tgz -C /tmp/duck-voice-install
 sudo install -d -o root -g root -m 0755 /opt/duck-voice
-for m in duck_voice.py voice_tools.py voice_client.py voice_avoid.py voice_runtime.py voice_arbiter.py voice_denoise.py voice_gate.py voice_camera.py voice_tof.py motion_intent.py tof_probe.py; do
+for m in duck_voice.py voice_tools.py voice_client.py voice_avoid.py voice_runtime.py voice_arbiter.py voice_denoise.py voice_gate.py voice_camera.py voice_tof.py voice_volume.py motion_intent.py tof_probe.py; do
     sudo install -o root -g root -m 0644 "/tmp/duck-voice-install/$m" "/opt/duck-voice/$m"
 done
 sudo install -o root -g root -m 0644 /tmp/duck-voice-install/duck-voice.service /etc/systemd/system/duck-voice.service

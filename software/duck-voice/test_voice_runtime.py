@@ -3,7 +3,9 @@
 不依赖真声卡/robotd：subprocess 与 socket 均打桩。半双工回声抑制在 session_once 内，
 由真机集成验证（仿真台架见 test_voice_session）。
 """
+import array
 import asyncio
+import math
 import unittest
 from unittest import mock
 
@@ -34,19 +36,91 @@ class CaptureGainTests(unittest.TestCase):
 
 
 class PlaybackVolumeTests(unittest.TestCase):
-    def test_sets_four_output_controls(self):
-        # 启动设 HP/HPCOM 的 DAC 与末级音量共 4 个控件，舒适电平（持久化防被改）。
+    def test_sets_speaker_path_controls(self):
+        # 喇叭挂在 codec 的 Line 输出：兜底只设 PCM(127)＋Line DAC＋Line 末级，不碰 HP/HPCOM。
         with mock.patch.object(vr.subprocess, 'run') as run:
-            vr.set_playback_volume(dac=90, hp=4)
-            self.assertEqual(run.call_count, 4)
+            vr.set_playback_volume(line_dac=100, line_gain=5)
+            self.assertEqual(run.call_count, 3)
             names = [c[0][0][4] for c in run.call_args_list]
-            self.assertIn('name=HP DAC Playback Volume', names)
-            self.assertIn('name=HP Playback Volume', names)
-            self.assertEqual(run.call_args_list[0][0][0][-1], '90,90')
+            self.assertEqual(names, ['name=PCM Playback Volume', 'name=Line DAC Playback Volume',
+                                     'name=Line Playback Volume'])
+            self.assertFalse(any('HP' in name for name in names))
+            self.assertEqual(run.call_args_list[0][0][0][-1], '127,127')
+            self.assertEqual(run.call_args_list[1][0][0][-1], '100,100')
+            self.assertEqual(run.call_args_list[2][0][0][-1], '5,5')
+
+    def test_default_is_hardware_max(self):
+        with mock.patch.object(vr.subprocess, 'run') as run:
+            vr.set_playback_volume()
+            values = [c[0][0][-1] for c in run.call_args_list]
+            self.assertEqual(values, ['127,127', '118,118', '9,9'])
 
     def test_swallows_missing_control(self):
         with mock.patch.object(vr.subprocess, 'run', side_effect=OSError('no ctl')):
             vr.set_playback_volume()  # 不应抛出
+
+
+class PlaybackGainTests(unittest.TestCase):
+    @staticmethod
+    def pcm(samples):
+        return array.array('h', samples).tobytes()
+
+    @staticmethod
+    def samples(pcm):
+        out = array.array('h')
+        out.frombytes(pcm)
+        return list(out)
+
+    def test_quiet_chunk_gets_the_gain(self):
+        out = vr.boost_pcm(self.pcm([1000, -1000, 500]), gain_db=20 * 0.30103, eq=False)  # ×2
+        self.assertEqual(self.samples(out), [2000, -2000, 1000])
+
+    def test_loud_chunk_is_soft_limited_never_clipped(self):
+        out = self.samples(vr.boost_pcm(self.pcm([32000, -32000]), gain_db=6.0, eq=False))
+        self.assertTrue(all(abs(x) <= vr.PLAY_CEILING for x in out))
+        self.assertTrue(all(abs(x) > 30000 for x in out))  # 压到上限附近，不是整块缩小
+        self.assertEqual(out[0], -out[1])
+
+    def test_zero_gain_bypasses_all_processing(self):
+        pcm = self.pcm([1000, -1000, 32000, -32000, 500])
+        self.assertEqual(vr.boost_pcm(pcm, gain_db=0), pcm)
+
+    def test_silence_stays_silent(self):
+        self.assertEqual(vr.boost_pcm(self.pcm([0, 0, 0, 0]), gain_db=10.0),
+                         self.pcm([0, 0, 0, 0]))
+
+    def test_presence_eq_lifts_speech_band(self):
+        # 1.6kHz 是 Qwen Tina 语音最缺、小喇叭又最容易听清的频段；EQ 后应明显高于纯增益。
+        sine = self.pcm([round(1000 * math.sin(2 * math.pi * 1600 * i / vr.OUT_RATE))
+                         for i in range(450)])
+        plain = self.samples(vr.boost_pcm(sine, gain_db=6.0, eq=False))
+        shaped = self.samples(vr.boost_pcm(sine, gain_db=6.0, eq=True))
+        rms = lambda xs: math.sqrt(sum(x * x for x in xs) / len(xs))
+        self.assertGreater(rms(shaped), rms(plain) * 1.3)
+
+    def test_streaming_dsp_keeps_filter_state_across_chunks(self):
+        # 真机 reply 按网络 chunk 喂入；同一 DSP 分块处理必须与整段处理逐样本一致。
+        samples = [round(6000 * math.sin(2 * math.pi * 440 * i / vr.OUT_RATE)
+                         + 2500 * math.sin(2 * math.pi * 2800 * i / vr.OUT_RATE))
+                   for i in range(1200)]
+        pcm = self.pcm(samples)
+        whole = vr.PlaybackDsp(gain_db=10.0).process(pcm)
+        stream = vr.PlaybackDsp(gain_db=10.0)
+        chunks = []
+        for i in range(0, len(pcm), 158):  # 故意用非整周期/非对齐块
+            chunks.append(stream.process(pcm[i:i + 158]))
+        self.assertEqual(b''.join(chunks), whole)
+
+    def test_default_gain_is_modest_and_switchable_by_env(self):
+        with mock.patch.dict(vr.os.environ, {}, clear=True):
+            self.assertEqual(vr._play_gain_db(), vr.DEFAULT_PLAY_GAIN_DB)
+        self.assertEqual(vr.DEFAULT_PLAY_GAIN_DB, 10.0)
+        with mock.patch.dict(vr.os.environ, {'DUCK_VOICE_PLAY_GAIN_DB': '0'}):
+            self.assertEqual(vr._play_gain_db(), 0.0)
+        with mock.patch.dict(vr.os.environ, {'DUCK_VOICE_PLAY_GAIN_DB': '99'}):
+            self.assertEqual(vr._play_gain_db(), 12.0)
+        with mock.patch.dict(vr.os.environ, {'DUCK_VOICE_PLAY_GAIN_DB': 'nan'}):
+            self.assertEqual(vr._play_gain_db(), vr.DEFAULT_PLAY_GAIN_DB)
 
 
 class RobotClientAsyncTests(unittest.TestCase):
@@ -57,6 +131,37 @@ class RobotClientAsyncTests(unittest.TestCase):
             result = asyncio.run(client.call('robot.busStatus', {}))
             self.assertEqual(result, {'ok': True})
             m.assert_called_once_with('robot.busStatus', {})
+
+    def test_notify_is_async_and_does_not_wait_for_reply(self):
+        client = vr.RobotClient(sock='/nonexistent.sock')
+        with mock.patch.object(client, '_notify_sync') as m:
+            asyncio.run(client.notify('robot.mouth', {'open': 0.5}))
+            m.assert_called_once_with('robot.mouth', {'open': 0.5})
+
+    def test_notify_line_is_json_rpc_notification_without_id_or_recv(self):
+        sent = []
+
+        class FakeSock:
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def settimeout(self, timeout):
+                self.timeout = timeout
+            def connect(self, path):
+                self.path = path
+            def sendall(self, data):
+                sent.append(data)
+            def recv(self, *a):
+                raise AssertionError('通知不应等回包')
+
+        client = vr.RobotClient(sock='/run/robotd.sock')
+        with mock.patch.object(vr.socket, 'socket', return_value=FakeSock()):
+            client._notify_sync('robot.mouth', {'open': 0.5})
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0].endswith(b'\n'))
+        self.assertEqual(json.loads(sent[0].decode()),
+                         {'jsonrpc': '2.0', 'method': 'robot.mouth', 'params': {'open': 0.5}})
 
 
 class FakeRec:

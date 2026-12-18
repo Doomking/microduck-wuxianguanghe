@@ -3,7 +3,8 @@ import asyncio
 import copy
 import unittest
 
-from voice_tools import ToolExecutor, torque_on, tool_schemas
+from voice_tools import (MOUTH_OPEN, SOUND_MUTE_GRACE_S, SOUND_PLAYBACK_S, SOUNDS,
+                         ToolExecutor, tool_schemas, torque_on)
 
 # 默认母线：运动模式、控制阶段、扭矩确认开、已回中、策略开（站立就绪态）。
 BUS = {'mode': 'motion', 'phase': 'control', 'native': {'torque_state_confirmed': True},
@@ -221,6 +222,122 @@ class ExecutorTests(unittest.TestCase):
         self.assertIn('robot.do', robot.methods())
 
 
+
+class NotifyingRobot(FakeRobot):
+    """带 notify（无回包通知）的假 robot，模拟真机 RobotClient。"""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.notified = []
+
+    async def notify(self, method, params=None):
+        self.notified.append((method, params or {}))
+
+
+class FakeVolume:
+    def __init__(self, result=None, error=None):
+        self.calls = []
+        self.result = result or {'accepted': True, 'level': 50}
+        self.error = error
+
+    def execute(self, action, level=None):
+        self.calls.append((action, level))
+        if self.error:
+            raise self.error
+        return dict(self.result)
+
+
+class SoundAndVolumeTests(unittest.TestCase):
+    def test_sound_plays_once_and_mouth_moves_then_closes(self):
+        robot = NotifyingRobot()
+        ex = ToolExecutor(robot, sleep=nosleep)
+
+        async def go():
+            r = await ex.execute('duck_sound', {'tag': 'chirp'})
+            await asyncio.gather(*list(ex._tasks))  # 等后台嘴巴任务跑完
+            return r
+
+        r = run(go())
+        self.assertTrue(r['accepted'])
+        self.assertEqual(r['tag'], 'chirp')
+        self.assertAlmostEqual(r['mute_s'], SOUND_PLAYBACK_S['chirp'] + SOUND_MUTE_GRACE_S)
+        self.assertEqual(robot.methods().count('robot.sound'), 1)
+        # 嘴巴走通知（不回包），不污染需要回话的 RPC 调用。
+        self.assertNotIn('robot.mouth', robot.methods())
+        opens = [p['open'] for m, p in robot.notified if m == 'robot.mouth']
+        self.assertTrue(any(v > 0 for v in opens))
+        self.assertEqual(opens[-1], 0)  # 结束一定合嘴
+        self.assertEqual(opens[0], MOUTH_OPEN['chirp'])
+
+    def test_mouth_falls_back_to_call_without_notify(self):
+        robot = FakeRobot()
+        ex = ToolExecutor(robot, sleep=nosleep)
+
+        async def go():
+            r = await ex.execute('duck_sound', {'tag': 'alarm'})
+            await asyncio.gather(*list(ex._tasks))
+            return r
+
+        r = run(go())
+        self.assertTrue(r['accepted'])
+        mouth = [p for m, p in robot.calls if m == 'robot.mouth']
+        self.assertTrue(mouth)
+        self.assertTrue(any(p.get('open', 0) > 0 for p in mouth))
+        self.assertEqual(mouth[-1], {'open': 0})
+
+    def test_sound_rejects_wheee_and_unknown(self):
+        robot = FakeRobot()
+        ex = ToolExecutor(robot, sleep=nosleep)
+        for tag in ('wheee', 'nope', None, ''):
+            r = run(ex.execute('duck_sound', {'tag': tag}))
+            self.assertFalse(r['accepted'], tag)
+        self.assertNotIn('robot.sound', robot.methods())
+        self.assertEqual(ex._tasks, set())
+
+    def test_sound_failure_does_not_move_mouth(self):
+        robot = FakeRobot()
+        robot.responses['robot.sound'] = {'accepted': False, 'reason': '声卡忙'}
+        ex = ToolExecutor(robot, sleep=nosleep)
+        r = run(ex.execute('duck_sound', {'tag': 'chirp'}))
+        self.assertFalse(r['accepted'])
+        self.assertEqual(ex._tasks, set())
+        self.assertNotIn('robot.mouth', robot.methods())
+
+    def test_new_sound_replaces_old_mouth_loop_and_closes(self):
+        robot = NotifyingRobot()
+        ex = ToolExecutor(robot, sleep=nosleep)
+
+        async def go():
+            await ex.execute('duck_sound', {'tag': 'alarm'})
+            first = list(ex._tasks)
+            await ex.execute('duck_sound', {'tag': 'chirp'})
+            self.assertTrue(all(t.done() for t in first))  # 旧任务已停并合嘴
+            await asyncio.gather(*list(ex._tasks))
+
+        run(go())
+        self.assertEqual(robot.methods().count('robot.sound'), 2)
+        opens = [p['open'] for m, p in robot.notified if m == 'robot.mouth']
+        self.assertEqual(opens[-1], 0)
+
+    def test_volume_executes_and_bypasses_motion_guard(self):
+        robot = FakeRobot(bus=LIMP_BUS)
+        vol = FakeVolume({'accepted': True, 'action': 'set', 'level': 35})
+        ex = ToolExecutor(robot, sleep=nosleep, volume=vol)
+        r = run(ex.execute('duck_volume', {'action': 'set', 'level': 35}))
+        self.assertTrue(r['accepted'])
+        self.assertEqual(vol.calls, [('set', 35)])
+        self.assertNotIn('robot.move', robot.methods())
+
+    def test_volume_unconnected_or_error_reports_reason(self):
+        ex = ToolExecutor(FakeRobot(), sleep=nosleep)
+        r = run(ex.execute('duck_volume', {'action': 'up'}))
+        self.assertFalse(r['accepted'])
+        self.assertIn('未接入', r['reason'])
+        ex2 = ToolExecutor(FakeRobot(), sleep=nosleep, volume=FakeVolume(error=RuntimeError('amixer down')))
+        r2 = run(ex2.execute('duck_volume', {'action': 'mute'}))
+        self.assertFalse(r2['accepted'])
+        self.assertIn('amixer down', r2['reason'])
+
+
 class BootSequenceTests(unittest.TestCase):
     """上电全链路：卸力态语音「站起来」→ init 站起 → 启策略；再「前进」自动准备后走。"""
 
@@ -308,6 +425,19 @@ class ToolSchemaTests(unittest.TestCase):
         self.assertEqual(move['parameters']['required'], ['vx'])  # 只需 vx，其余有默认值
         self.assertEqual(move['parameters']['properties']['vx']['maximum'], 0.15)
         self.assertEqual(move['parameters']['properties']['seconds']['maximum'], 10)  # 持续动作可更长
+
+    def test_sound_and_volume_schemas(self):
+        schemas = {t['name']: t for t in tool_schemas()}
+        sound = schemas['duck_sound']['parameters']['properties']['tag']
+        self.assertEqual(sound['enum'], SOUNDS)
+        self.assertNotIn('wheee', sound['enum'])
+        self.assertIn('叫一声', schemas['duck_sound']['description'])
+        vol = schemas['duck_volume']['parameters']
+        self.assertEqual(vol['required'], ['action'])
+        self.assertEqual(vol['properties']['action']['enum'],
+                         ['set', 'up', 'down', 'mute', 'unmute'])
+        self.assertEqual(vol['properties']['level']['minimum'], 0)
+        self.assertEqual(vol['properties']['level']['maximum'], 100)
 
 
 if __name__ == '__main__':

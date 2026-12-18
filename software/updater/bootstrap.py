@@ -114,6 +114,8 @@ Wants=microduck-studio.service
 [Service]
 User=radxa
 SupplementaryGroups=audio input robot
+StateDirectory=duck-voice
+StateDirectoryMode=0700
 Environment=PYTHONUNBUFFERED=1
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1

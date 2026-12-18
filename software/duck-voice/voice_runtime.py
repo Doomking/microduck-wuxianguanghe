@@ -3,8 +3,10 @@
 集成点落地（真机）：采集 aic3104 右声道 16k→上行；模型音频 24k→播放；工具经 robotd 执行；
 本地唤醒词门控云会话；空闲超时关会话回唤醒。设计见 docs/端到端语音方案.md。
 """
+import array
 import base64
 import json
+import math
 import os
 import socket
 import subprocess
@@ -28,12 +30,111 @@ from voice_avoid import (AvoidanceReflex, AvoidanceSupervisor, BLIND_MM, CENTER_
                         RING_AROUND_FRONT)
 from voice_tof import TOF_SOCK, tof_frames
 from voice_gate import VoiceActivityGate
+from voice_volume import PCM_VOLUME_MAX, VolumeController, mapping
 
 CAPTURE_DEV = os.environ.get('ECHO_CAPTURE', 'plughw:CARD=aic3104,DEV=0')
 PLAYBACK_DEV = os.environ.get('ECHO_PLAYBACK', 'plughw:CARD=aic3104,DEV=0')
 IN_RATE = 16000
 OUT_RATE = 24000
 ROBOT_SOCK = os.environ.get('ROBOT_SOCKET', '/run/robotd.sock')
+# 播放软件补增益（dB）。真机 mixer 已顶满（PCM 127=0dB、Line DAC 118=0dB、Line 末级 +9dB），
+# 再要更响只能给 PCM 做数字处理。千问 Tina 语音能量集中在 565Hz 附近，1–4kHz 比测试
+# 波形低约 10dB；小喇叭上用高通＋两段 presence EQ、+10dB 补增益和软限幅后，真机声学回录
+# 从 -23.5 LUFS 提升到 -18.3 LUFS。0 = 完全绕过处理。
+DEFAULT_PLAY_GAIN_DB = 10.0
+PLAY_CEILING = 32000
+PLAY_LIMIT_KNEE_RATIO = 0.72
+PLAY_HIGHPASS_HZ = 100.0
+PLAY_PRESENCE_BANDS = ((1600.0, 0.8, 4.0), (3200.0, 1.0, 3.0))
+
+
+def _play_gain_db():
+    raw = os.environ.get('DUCK_VOICE_PLAY_GAIN_DB')
+    if raw is None:
+        return DEFAULT_PLAY_GAIN_DB
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_PLAY_GAIN_DB
+    return max(0.0, min(12.0, value)) if value == value else DEFAULT_PLAY_GAIN_DB
+
+
+def _highpass_coeffs(rate, f0, q):
+    """RBJ 二阶高通；返回 [b0,b1,b2,a1,a2,x1,x2,y1,y2]（已除以 a0）。"""
+    w0 = 2.0 * math.pi * f0 / rate
+    c, s = math.cos(w0), math.sin(w0)
+    alpha = s / (2.0 * q)
+    b0, b1, b2 = (1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0
+    a0, a1, a2 = 1.0 + alpha, -2.0 * c, 1.0 - alpha
+    return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0, 0.0, 0.0, 0.0, 0.0]
+
+
+def _peaking_coeffs(rate, f0, q, gain_db):
+    """RBJ 二阶 peaking EQ；返回 [b0,b1,b2,a1,a2,x1,x2,y1,y2]（已除以 a0）。"""
+    amp = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * f0 / rate
+    c, s = math.cos(w0), math.sin(w0)
+    alpha = s / (2.0 * q)
+    b0, b1, b2 = 1.0 + alpha * amp, -2.0 * c, 1.0 - alpha * amp
+    a0, a1, a2 = 1.0 + alpha / amp, -2.0 * c, 1.0 - alpha / amp
+    return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0, 0.0, 0.0, 0.0, 0.0]
+
+
+class PlaybackDsp:
+    """流式播放处理：高通 → presence EQ → 补增益 → 软限幅。
+
+    滤波器状态跨 chunk 保留，避免分块边界产生咔嗒声。限幅在 72% ceiling 以上用 tanh
+    平滑压峰，而不是把整块等比缩回去；这正是音量已经到 100% 后仍能提升听感响度、
+    同时不硬削波的关键。gain_db=0 时完全绕过，输出与输入逐字节一致。
+    """
+    def __init__(self, gain_db=None, ceiling=PLAY_CEILING, eq=True, rate=OUT_RATE):
+        if gain_db is None:
+            gain_db = _play_gain_db()
+        self.gain_db = max(0.0, float(gain_db)) if gain_db == gain_db else 0.0
+        self.enabled = self.gain_db > 0.0
+        self.ceiling = max(1.0, min(float(ceiling), 32767.0))
+        self.knee = self.ceiling * PLAY_LIMIT_KNEE_RATIO
+        self.gain = 10.0 ** (self.gain_db / 20.0) if self.enabled else 1.0
+        self.filters = []
+        if self.enabled and eq:
+            self.filters.append(_highpass_coeffs(rate, PLAY_HIGHPASS_HZ, 0.707))
+            self.filters.extend(_peaking_coeffs(rate, f0, q, gain)
+                                for f0, q, gain in PLAY_PRESENCE_BANDS)
+
+    def process(self, pcm):
+        """处理一段 16-bit 小端单声道 PCM；奇数尾字节原样保留。"""
+        if not self.enabled or len(pcm) < 2:
+            return pcm
+        even = len(pcm) - (len(pcm) % 2)
+        samples = array.array('h')
+        samples.frombytes(pcm[:even])
+        if sys.byteorder != 'little':
+            samples.byteswap()
+        out = array.array('h')
+        append = out.append
+        filters = self.filters
+        gain, knee, ceiling, width = self.gain, self.knee, self.ceiling, self.ceiling - self.knee
+        for sample in samples:
+            value = float(sample)
+            for f in filters:
+                y = (f[0] * value + f[1] * f[5] + f[2] * f[6]
+                     - f[3] * f[7] - f[4] * f[8])
+                f[6], f[5] = f[5], value
+                f[8], f[7] = f[7], y
+                value = y
+            value *= gain
+            magnitude = abs(value)
+            if magnitude > knee:
+                value = math.copysign(knee + width * math.tanh((magnitude - knee) / width), value)
+            append(max(-32768, min(32767, int(round(value)))))
+        if sys.byteorder != 'little':
+            out.byteswap()
+        return out.tobytes() + pcm[even:]
+
+
+def boost_pcm(pcm, gain_db=None, ceiling=PLAY_CEILING, eq=True):
+    """单次播放的软件处理；流式回复由 ReplyStream 持有一个 PlaybackDsp 以保留滤波状态。"""
+    return PlaybackDsp(gain_db=gain_db, ceiling=ceiling, eq=eq).process(pcm)
 
 
 class AlsaIO:
@@ -94,7 +195,8 @@ class AlsaIO:
             self._terminate()
 
     def play(self, pcm_mono, rate=OUT_RATE):
-        # 单声道→立体声（每样本重复到 L/R）
+        # 单声道→立体声（每样本重复到 L/R）；先过软件增益＋限幅
+        pcm_mono = boost_pcm(pcm_mono)
         stereo = b''.join(pcm_mono[i:i + 2] * 2 for i in range(0, len(pcm_mono), 2))
         proc = subprocess.Popen(['aplay', '-q', '-D', PLAYBACK_DEV, '-t', 'raw',
                                  '-f', 'S16_LE', '-c', '2', '-r', str(rate)],
@@ -105,6 +207,72 @@ class AlsaIO:
             proc.wait(timeout=30)
         except Exception:
             proc.kill()
+
+
+class ReplyStream:
+    """One ALSA process per reply, 150 ms startup buffer, bounded pipe backpressure."""
+    def __init__(self):
+        self.pending = bytearray()
+        self.proc = None
+        self.dsp = PlaybackDsp()
+        self.frames = self.chunks = 0
+        self.last = self.gap = 0
+
+    async def feed(self, data):
+        import asyncio
+        now = time.monotonic()
+        if self.last:
+            self.gap = max(self.gap, now - self.last)
+        self.last = now
+        self.chunks += 1
+        self.pending.extend(data)
+        if self.proc is None and len(self.pending) < OUT_RATE * 2 * 150 // 1000:
+            return
+        await self.flush()
+
+    async def flush(self):
+        import asyncio
+        count = len(self.pending) // 2
+        if not count:
+            return
+        if self.proc is None:
+            self.proc = await asyncio.create_subprocess_exec(
+                'aplay', '-D', PLAYBACK_DEV, '-t', 'raw', '-f', 'S16_LE',
+                '-c', '2', '-r', str(OUT_RATE), '--buffer-time=120000',
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL)
+        mono = self.dsp.process(bytes(self.pending[:count*2]))  # 跨块滤波＋增益＋软限幅
+        del self.pending[:count*2]
+        stereo = bytearray(count * 4)
+        stereo[0::4] = mono[0::2]
+        stereo[2::4] = mono[0::2]
+        stereo[1::4] = mono[1::2]
+        stereo[3::4] = mono[1::2]
+        self.proc.stdin.write(stereo)
+        await asyncio.wait_for(self.proc.stdin.drain(), 5)
+        self.frames += count
+
+    async def finish(self):
+        import asyncio
+        await self.flush()
+        if self.proc:
+            self.proc.stdin.close()
+            rc = await asyncio.wait_for(self.proc.wait(), 6)
+            if rc:
+                raise RuntimeError('aplay exited %s' % rc)
+            print('[duck-voice] stream chunks=%d pcm_ms=%d max_feed_gap_ms=%d' %
+                  (self.chunks, self.frames*1000//OUT_RATE, self.gap*1000), flush=True)
+        if self.pending:
+            print('[duck-voice] incomplete PCM sample', flush=True)
+        self.__init__()
+
+    async def abort(self):
+        if self.proc and self.proc.returncode is None:
+            try:
+                self.proc.kill()
+            except ProcessLookupError:
+                pass
+            await self.proc.wait()
+        self.__init__()
 
 
 def set_capture_gain(value=60):
@@ -131,15 +299,16 @@ def set_capture_gain(value=60):
         pass  # 无声卡/控件时不致命，沿用当前电平
 
 
-def set_playback_volume(dac=90, hp=4):
-    """启动时把喇叭输出音量设到舒适电平（持久化，防被 duck-echo 等改掉）。
+def set_playback_volume(line_dac=118, line_gain=9):
+    """启动兜底：把喇叭输出设到 Line 路径音量（真机声学实测唯一驱动喇叭的那一路）。
 
-    真机教训：HP 末级 'HP Playback Volume' 曾被设 0、DAC 音量过高导致过响。
-    'HP DAC Playback Volume' min=-59dB/step0.5（90≈-14dB）；'HP Playback Volume' min=0dB/step1（4=+4dB），
-    合计约 -10dB，语音清晰且不刺耳。HPCOM 同步设置保证单声道喇叭一致。
+    喇叭功放 PAM8406D 挂 codec 的 LEFT_LOP/RIGHT_LOP：PCM 127（0 dB 数字级）
+    ＋ 'Line DAC Playback Volume' 118（0 dB）＋ 'Line Playback Volume' 9（+9 dB 末级）
+    = 这台机器的硬件上限，与开机脚本 aic3104-init.sh 的默认值一致。
+    HP/HPCOM 那组控件不在喇叭链路上（全归零回录音量不变），不再碰。
     """
-    for name, val in [('HP DAC Playback Volume', dac), ('HPCOM DAC Playback Volume', dac),
-                      ('HP Playback Volume', hp), ('HPCOM Playback Volume', hp)]:
+    for name, val in [('PCM Playback Volume', PCM_VOLUME_MAX),
+                      ('Line DAC Playback Volume', line_dac), ('Line Playback Volume', line_gain)]:
         try:
             subprocess.run(['amixer', '-c', 'aic3104', 'cset', f'name={name}', f'{val},{val}'],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
@@ -172,6 +341,18 @@ class RobotClient:
         # ToolExecutor 约定 robot.call 为 async；阻塞 IO 经 to_thread 下放，保持 recv 循环响应。
         import asyncio
         return await asyncio.to_thread(self._call_sync, method, params)
+
+    def _notify_sync(self, method, params=None):
+        # robot.mouth / robot.head 是通知（不带 id、不回话；robotd 通知路径处理，见 pad.RobotPort）。
+        line = json.dumps({'jsonrpc': '2.0', 'method': method, 'params': params or {}}) + '\n'
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(2)
+            s.connect(self.sock)
+            s.sendall(line.encode())
+
+    async def notify(self, method, params=None):
+        import asyncio
+        await asyncio.to_thread(self._notify_sync, method, params)
 
 
 def wake_grammar(word):
@@ -322,7 +503,19 @@ def run_daemon(config_path):
     import websockets
     from voice_client import RealtimeClient, VoiceSession
     set_capture_gain(int(os.environ.get('DUCK_VOICE_CAPTURE_GAIN', '60')))  # 启用 ADC HPF 去直流＋合适增益，保证 VAD 可识别
-    set_playback_volume(int(os.environ.get('DUCK_VOICE_PLAY_DAC', '90')), int(os.environ.get('DUCK_VOICE_PLAY_HP', '4')))  # 舒适输出音量
+    # 喇叭音量：恢复上次用语音调好的档位（/var/lib/duck-voice/volume.json）并应用硬件；
+    # 无状态文件时即默认 100（Line DAC 118 / 末级 +9 dB = 硬件上限）。写不进去/声卡失败只记日志、不挡语音。
+    volume = VolumeController()
+    try:
+        vstate = volume.prepare()
+        eff = 0 if vstate.get('muted') else vstate.get('level')
+        print('[duck-voice] 音量: %s%%%s LineDAC=%d LineGain=%d' % (
+            vstate.get('level'), '（静音）' if vstate.get('muted') else '',
+            *mapping(eff, volume.dac_max, volume.gain_max)), flush=True)
+    except Exception as e:
+        print('[duck-voice] 恢复音量失败，退回默认上限电平:', e, flush=True)
+        set_playback_volume(int(os.environ.get('DUCK_VOICE_PLAY_LINE_DAC', '118')),
+                            int(os.environ.get('DUCK_VOICE_PLAY_LINE_GAIN', '9')))
     # 降噪：风扇/环境噪声会淹没原始麦克风致云端 VAD 失效；对齐 duck-echo 加 webrtcdsp。
     # 配置 denoise=off 或系统无 webrtcdsp 时回退原始采集。
     denoise_level = config.get('denoise', 'high')
@@ -344,7 +537,7 @@ def run_daemon(config_path):
                                      reflex=reflex,
                                      posture=lambda: posture_state['moving'],
                                      **sup_kwargs)
-    executor = ToolExecutor(robot, camera=capture_frame, avoidance=supervisor.decide_now)
+    executor = ToolExecutor(robot, camera=capture_frame, avoidance=supervisor.decide_now, volume=volume)
     print('[duck-voice] 避障: %s 中心区=%s 邻域=%d格 near=%dmm 凸出>=%dmm 盲区=%dmm '
           '第2小±%dmm 确认=%d票/窗%d帧 断流>%.1fs放行' % (
         '开' if sup_kwargs['enabled'] else '关', reflex_kwargs['layout']['front'],
@@ -382,18 +575,21 @@ def run_daemon(config_path):
                 loop.call_soon_threadsafe(queue.put_nowait, mono)
         cap_thread = threading.Thread(target=capture_thread, daemon=True)
         cap_thread.start()
-        # 半双工回声抑制：播放模型音频期间静音上行，避免鸭子听到自己的喇叭声自激循环。
+        # 半双工回声抑制：播放模型音频/鸭叫期间静音上行，避免鸭子听到自己的喇叭声自激循环。
         mute_until = 0.0
+        sound_until = 0.0
         async def pump():
             n = 0; t = time.monotonic()
             while True:
                 mono = await queue.get()
-                if time.monotonic() < mute_until:  # 播放中/收尾 grace：丢弃麦克风帧，不上行
+                now = time.monotonic()
+                if now < mute_until or now < sound_until:  # 播放/叫声中＋收尾 grace：丢弃麦克风帧，不上行
                     continue
                 await client.send(audio_append(base64.b64encode(mono).decode()))
                 n += len(mono)
                 if time.monotonic() - t > 2:
                     print('[duck-voice] sent audio bytes:', n, flush=True); t = time.monotonic()
+        stream = ReplyStream()
         pump_task = asyncio.create_task(pump())
         try:
             while time.monotonic() - last < config.get('idle_close_s', 30):
@@ -410,17 +606,32 @@ def run_daemon(config_path):
                     print('[duck-voice] tool:', ev.get('name'), '->', action.get('result'), flush=True)
                 if action.get('action') == 'play_audio':
                     mute_until = float('inf')  # 开始播放→静音上行，防回声自激
-                    # 播放下放线程，避免阻塞事件循环饿死 recv/pump（仍按序串行播放）。
-                    await asyncio.to_thread(audio.play, base64.b64decode(ev.get('delta', '')))
+                    await stream.feed(base64.b64decode(ev.get('delta', '')))
+                elif ev.get('type') == 'error':
+                    await stream.abort()
+                    mute_until = time.monotonic() + 0.3
+                elif action.get('action') == 'silent_action':
+                    # 叫一声/喊叫：只播一次，期间静音上行防回声自激；不触发模型语音。
+                    try:
+                        mute_s = float(action.get('mute_s') or 0.6)
+                    except (TypeError, ValueError):
+                        mute_s = 0.6
+                    sound_until = max(sound_until, time.monotonic() + max(0.0, mute_s))
                 elif action.get('action') == 'fixed_phrase':
                     mute_until = time.monotonic() + 0.5
                     await robot.call('robot.sound', {'tag': 'chirp'})  # 固定短语暂用 chirp 占位（WAV 资产待补）
                 if ev.get('type') == 'response.done':
-                    mute_until = time.monotonic() + 0.3  # 一轮回复结束，留 0.3s 尾音 grace 再恢复上行
+                    if ev.get('response', {}).get('status') in ('cancelled', 'failed'):
+                        await stream.abort()
+                    else:
+                        await stream.finish()
+                    last = time.monotonic()
+                    mute_until = last + 0.3  # 一轮回复结束，留 0.3s 尾音 grace 再恢复上行
         except asyncio.TimeoutError:
             pass
         finally:
             pump_task.cancel()
+            await stream.abort()
             capture_stop.set()
             audio.stop_capture()  # 终止 arecord/降噪→采集线程退出，防跨会话泄漏独占麦克风
             cap_thread.join(timeout=4)

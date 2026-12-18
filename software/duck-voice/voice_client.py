@@ -82,6 +82,9 @@ class VoiceSession:
             await self.client.send(image_item(img))
         else:
             await self.client.send(tool_result_item(call_id, result))
+        # 叫一声/喊叫成功后不让模型发声（避免模型语音盖住叫声）；失败才让模型解释。
+        if name == 'duck_sound' and result.get('accepted'):
+            return {'action': 'silent_action', 'result': result, 'mute_s': result.get('mute_s')}
         routing = route_response([{'name': name, 'arguments': args}], self.fixed_enabled)
         if routing['mode'] == 'fixed' and result.get('accepted'):
             self.play_phrase(routing['phrase'])
@@ -143,6 +146,8 @@ class VoiceSession:
                         result = {'accepted': False, 'reason': f'工具执行异常：{error}'[:200]}
                     self.executed.append({'name': name, 'args': args, 'result': result, 'fallback': 'no-tool'})
                     print('[voice_client] 本地兜底执行(模型未调工具):', name, args, '->', result, flush=True)
+                    if name == 'duck_sound' and result.get('accepted'):
+                        return {'action': 'silent_action', 'result': result, 'mute_s': result.get('mute_s')}
                     routing = route_response([{'name': name, 'arguments': args}], self.fixed_enabled)
                     if routing['mode'] == 'fixed' and result.get('accepted'):
                         self.play_phrase(routing['phrase'])

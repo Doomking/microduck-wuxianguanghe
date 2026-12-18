@@ -190,6 +190,7 @@ PRO_DEV = {"name": "Pro Controller", "node": "/dev/input/event6", "unique": PRO.
            + [{"code": 16, "name": "ABS_HAT0X", "min": -1, "max": 1, "flat": 0, "fuzz": 0, "value": 0},
               {"code": 17, "name": "ABS_HAT0Y", "min": -1, "max": 1, "flat": 0, "fuzz": 0, "value": 0}],
            "buttons": [{"code": c, "name": "x", "pressed": False} for c in (0x130, 0x131, 0x133, 0x134, 0x13A, 0x13B)]}
+GAMESIR_DEV = dict(XBOX_DEV, name="GameSir-Nova Lite", unique="f9:23:dc:aa:57:ff", vendor=0x3537, product=0x1041)
 
 
 class FakeHelper:
@@ -2628,6 +2629,20 @@ class LiveInputTest(unittest.TestCase):
         self.assertTrue(li.buttons["north"])
         self.assertAlmostEqual(li.axes["ry"], -1.0, places=2)
 
+    def test_gamesir_nova_lite_xy_swap_verified(self):
+        """2026-12-16 duck-a060 实测：GameSir-Nova Lite 印 X 的键报 0x133、印 Y 的报 0x134；
+        Xbox 的 X/Y 对调规则在这台手柄上已核对，不应再提示「待核」。"""
+        li = P.LiveInput()
+        li.attach(GAMESIR_DEV, 0.0)
+        self.assertEqual(li.kind, "xbox")
+        self.assertFalse(li.view(0.0)["device"]["keys_unverified"])
+        li.frame({"events": [{"kind": 1, "code": 0x133, "value": 1}]}, 1.0)
+        self.assertTrue(li.buttons["west"])       # 印 X → west（页面上的 X → 前滚翻）
+        li.frame({"events": [{"kind": 1, "code": 0x133, "value": 0},
+                             {"kind": 1, "code": 0x134, "value": 1}]}, 1.1)
+        self.assertFalse(li.buttons.get("west"))
+        self.assertTrue(li.buttons["north"])      # 印 Y → north（页面上的 Y → 头模式）
+
 
 class FakeProc:
     """假的 bluetoothctl 进程：stdin 收到命令，按剧本往 stdout 吐几块（一块不一定是一整行：提示符后面没有换行）。"""
@@ -2917,7 +2932,10 @@ class ParseTest(unittest.TestCase):
         self.assertFalse(P.same_pad(PRO, XBOX))
         self.assertEqual([P.pad_kind(n) for n in ("Xbox Wireless Controller", "DualSense Wireless Controller",
                                                   "Wireless Controller", "Pro Controller", "GameSir-Nova 2 Lite")],
-                         ["xbox", "ps", "ps", "switch", "generic"])
+                         ["xbox", "ps", "ps", "switch", "xbox"])
+        self.assertEqual(P.pad_kind("GameSir-Nova Lite", 0x3537), "xbox")
+        self.assertEqual(P.pad_kind("随便什么名字", 0x3537), "xbox")
+        self.assertEqual(P.pad_kind("GameSir G50 Pro", 0x057E), "switch")   # Switch 模式下按 Nintendo 的 vendor 认
 
     def test_bluetoothctl_lines(self):
         line = "\x01\x1b[0;94m\x02[Pro Controller]\x01\x1b[0m\x02# [CHG] Device 98:B6:E9:28:06:09 RSSI: -61\r"

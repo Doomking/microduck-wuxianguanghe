@@ -189,11 +189,21 @@ def same_pad(a, b):
 def pad_kind(name, vendor=None):
     """xbox / ps / switch / generic：决定页面画哪种外形、键名写什么。"""
     n = (name or "").lower()
-    if vendor == 0x045E or "xbox" in n:
-        return "xbox"
-    if vendor == 0x054C or any(k in n for k in ("dualsense", "dualshock", "playstation")) or n.strip() == "wireless controller":
+    # 明确的 vendor 优先：同一款手柄常能切 Switch / Xbox 模式，名字不变但 vendor 会变
+    # （如 GameSir G50 Pro 在 Switch 模式下报 0x057E，不能按名字里的 gamesir 认成 Xbox）。
+    if vendor == 0x057E:
+        return "switch"
+    if vendor == 0x054C:
         return "ps"
-    if vendor == 0x057E or any(k in n for k in ("pro controller", "joy-con", "nintendo", "switch")):
+    # 0x3537 = GameSir（盖世小鸡）。2026-12-16 实机：GameSir-Nova Lite 印 X 的键报
+    # BTN_NORTH(0x133)、印 Y 的报 BTN_WEST(0x134)，按 Xbox 处理才跟 XBOX_SWAP 对得上。
+    if vendor in (0x045E, 0x3537):
+        return "xbox"
+    if "xbox" in n or "gamesir" in n:
+        return "xbox"
+    if any(k in n for k in ("dualsense", "dualshock", "playstation")) or n.strip() == "wireless controller":
+        return "ps"
+    if any(k in n for k in ("pro controller", "joy-con", "nintendo", "switch")):
         return "switch"
     return "generic"
 
@@ -210,9 +220,11 @@ BTN_ROLE = {0x130: "south", 0x131: "east", 0x133: "north", 0x134: "west", 0x136:
             0x220: "du", 0x221: "dd", 0x222: "dl", 0x223: "dr", 158: "select", 172: "home"}
 # Xbox（BLE 的 hid-generic、USB 的 xpad、GameSir 桥虚拟的 360）：印 X 的键报 BTN_X(0x133)、印 Y 的报 BTN_Y(0x134)，
 # 跟「北 / 西」的位置定义是反的；PS（hid-playstation）、Switch（hid-nintendo）按位置报。
-# **推测，没上鸭子核（E9）**：页面上对 Xbox 写明「X / Y 位置待核」
+# GameSir-Nova Lite（vendor 0x3537）2026-12-16 在 duck-a060 上按过：印 X → 0x133，印 Y → 0x134，确实要翻；
+# 其他 Xbox 型号仍是推测（E9），页面上写明「X / Y 位置待核」。
 XBOX_SWAP = {0x133: "west", 0x134: "north"}
 XBOX_SWAP_VERIFIED = False
+XBOX_SWAP_VERIFIED_VENDORS = {0x3537}
 ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_GAS, ABS_BRAKE, ABS_HAT0X, ABS_HAT0Y = 0, 1, 2, 3, 4, 5, 9, 10, 16, 17
 EV_KEY, EV_ABS = 1, 3
 
@@ -331,7 +343,8 @@ class LiveInput:
         d = self.device or {}
         return {"device": {"name": d.get("name"), "node": d.get("node"), "unique": d.get("unique"), "kind": self.kind,
                            "bus": "蓝牙" if d.get("bus") == 5 else "USB" if d.get("bus") == 3 else None,
-                           "keys_unverified": self.kind == "xbox" and not XBOX_SWAP_VERIFIED} if self.device else None,
+                           "keys_unverified": (self.kind == "xbox" and not XBOX_SWAP_VERIFIED
+                                               and d.get("vendor") not in XBOX_SWAP_VERIFIED_VENDORS)} if self.device else None,
                 "buttons": {k: True for k, v in self.buttons.items() if v},
                 "axes": {k: round(v, 2) for k, v in self.axes.items()},
                 "other": sorted(k for k, v in self.other.items() if v),

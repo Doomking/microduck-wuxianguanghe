@@ -46,6 +46,16 @@ def _policy_refusal(bus):
     return None
 
 
+# 鸭叫音效（与 Studio ai_tools.SOUNDS 对齐；wheee 是手柄按住的长音，语音不提供）。
+SOUNDS = ['alarm', 'greet', 'inquire', 'peck', 'chirp', 'coo']
+# 每次只叫一声：时长用于嘴巴张合与上行静音窗口（chirp 同 duck-echo .45s；alarm 为保守估计）。
+SOUND_PLAYBACK_S = {'chirp': 0.45, 'alarm': 1.8, 'greet': 1.5, 'inquire': 0.85,
+                    'coo': 1.8, 'peck': 0.6}
+SOUND_MUTE_GRACE_S = 0.4
+MOUTH_OPEN = {'chirp': 0.35, 'alarm': 0.65}
+MOUTH_STEP_S = 0.1
+
+
 class ToolExecutor:
     """把模型工具调用翻译成受守卫的 robotd 动作（含上电全链路运动准备）。
 
@@ -53,9 +63,11 @@ class ToolExecutor:
     maintenance：可调用→阻塞原因（更新/标定中）或 None。
     avoidance：可调用→避障决策；最高优先，否决一切运动源。
     sleep：异步睡眠（注入便于测试）；clock：单调时钟。
+    volume：音量控制器（同步接口 execute(action, level)）；None 表示未接入。
     """
     def __init__(self, robot, pad_state=None, clock=time.monotonic, pad_window=1.0,
-                 maintenance=None, timeout=8.0, poll=0.1, avoidance=None, sleep=asyncio.sleep, camera=None):
+                 maintenance=None, timeout=8.0, poll=0.1, avoidance=None, sleep=asyncio.sleep,
+                 camera=None, volume=None):
         self.robot = robot
         self.pad_state = pad_state
         self.avoidance = avoidance
@@ -66,6 +78,9 @@ class ToolExecutor:
         self.poll = poll
         self.sleep = sleep
         self.camera = camera  # 异步取帧回调→data URL；None 表示无摄像头
+        self.volume = volume
+        # 后台嘴巴任务强引用：事件循环只弱引用 task，不持有会被 GC 中途回收。
+        self._tasks = set()
 
     async def _bus(self):
         return await self.robot.call('robot.busStatus', {})
@@ -87,12 +102,84 @@ class ToolExecutor:
             raise RuntimeError('robot is not in motion control mode')
         return pol, bus
 
+    async def _volume(self, action, level):
+        if self.volume is None:
+            return {'accepted': False, 'reason': '音量控制未接入'}
+        try:
+            return await asyncio.to_thread(self.volume.execute, action, level)
+        except Exception as error:
+            return {'accepted': False, 'reason': '音量控制失败：%s' % error}
+
+    async def _sound(self, tag):
+        """叫一声：只播一次；成功后启动后台嘴巴张合，并给上行静音窗口。"""
+        if tag not in SOUNDS:
+            return {'accepted': False, 'reason': '不支持的声音：%s' % (tag,)}
+        try:
+            result = await self.robot.call('robot.sound', {'tag': tag})
+        except Exception as error:
+            return {'accepted': False, 'reason': '播叫失败：%s' % error}
+        if not isinstance(result, dict):
+            result = {'accepted': True, 'result': result}
+        if result.get('accepted') is False:
+            return result
+        out = dict(result)
+        out.setdefault('accepted', True)
+        out['tag'] = tag
+        out['mute_s'] = SOUND_PLAYBACK_S.get(tag, 0.6) + SOUND_MUTE_GRACE_S
+        await self._start_mouth(tag)
+        return out
+
+    async def _start_mouth(self, tag):
+        """上一次叫声的嘴巴任务还没结束就先停掉并等它合嘴（每次只叫一声，不叠加）。"""
+        old = [t for t in self._tasks if not t.done()]
+        for task in old:
+            task.cancel()
+        for task in old:
+            try:
+                await task
+            except BaseException:
+                pass
+        task = asyncio.create_task(self._mouth_loop(tag))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _mouth_notify(self, opening):
+        """robot.mouth 是通知（不带 id、不回话）；假 robot 没有 notify 时退回 call。"""
+        notify = getattr(self.robot, 'notify', None)
+        if notify is not None:
+            await notify('robot.mouth', {'open': opening})
+        else:
+            await self.robot.call('robot.mouth', {'open': opening})
+
+    async def _mouth_loop(self, tag):
+        """叫声期间后台张合嘴巴；结束/异常/被顶替都合上，嘴巴失败不影响叫声。"""
+        duration = SOUND_PLAYBACK_S.get(tag, 0.6)
+        opening = MOUTH_OPEN.get(tag, 0.5)
+        cycles = max(1, int(round(duration / (MOUTH_STEP_S * 2))))
+        try:
+            for _ in range(cycles):
+                await self._mouth_notify(opening)
+                await self.sleep(MOUTH_STEP_S)
+                await self._mouth_notify(0)
+                await self.sleep(MOUTH_STEP_S)
+        except asyncio.CancelledError:
+            pass  # 被新的叫声顶替：仍然走 finally 合嘴
+        except Exception:
+            pass  # 嘴舵机拒绝/断线不能影响已经成功的叫声
+        finally:
+            try:
+                await self._mouth_notify(0)
+            except BaseException:
+                pass
+
     async def execute(self, name, args):
         """执行一个工具调用，返回 {'accepted': bool, ...}。运动工具先过避障/手柄/模式守卫。"""
         args = args or {}
-        # 非运动工具：声音/摄像头，不做运动仲裁（卸力着也能叫）。
+        # 非运动工具：声音/音量/摄像头，不做运动仲裁（卸力着也能叫、也能调音量）。
         if name == 'duck_sound':
-            return await self.robot.call('robot.sound', {'tag': args.get('tag')})
+            return await self._sound(args.get('tag'))
+        if name == 'duck_volume':
+            return await self._volume(args.get('action'), args.get('level'))
         if name == 'duck_camera':
             if self.camera is None:
                 return {'accepted': False, 'reason': '摄像头未接入'}
@@ -366,10 +453,6 @@ class ToolExecutor:
         return await self.robot.call('robot.shutdown', {})
 
 
-# 鸭叫音效（与 Studio ai_tools.SOUNDS 一致）。
-SOUNDS = ['alarm', 'greet', 'inquire', 'peck', 'chirp', 'coo', 'wheee']
-
-
 def _num(lo, hi):
     return {'type': 'number', 'minimum': lo, 'maximum': hi}
 
@@ -397,8 +480,11 @@ def tool_schemas():
         fn('duck_stop', '停止行走，不卸力。', {}, []),
         fn('duck_skill', '执行已安装技能（如前滚翻 roulade、低头捡东西 ground_pick）。须站好、策略在跑。',
            {'skill': {'type': 'string'}}, ['skill']),
-        fn('duck_sound', '播放鸭叫声音，在语音回复结束后执行。卸力时也能叫。',
+        fn('duck_sound', '播放鸭叫声音，每次只叫一声（禁止连续叫或循环）。用户说「叫一声/叫一下/嘎一声」用 chirp；说「喊一声/喊一下/喊叫/大叫/吼一声」用 alarm；其他按语义选。卸力时也能叫。',
            {'tag': {'type': 'string', 'enum': SOUNDS}}, ['tag']),
+        fn('duck_volume', '控制鸭子喇叭输出音量（只影响喇叭播放，不改变麦克风增益/收音灵敏度）。用户明确要求调音量、调大/调小、静音或取消静音时必须调用，不能只口头回复。action=set 需给 level（0–100）；up/down 每次 ±10；mute 静音；unmute 取消静音。设置音量会自动取消静音。',
+           {'action': {'type': 'string', 'enum': ['set', 'up', 'down', 'mute', 'unmute']},
+            'level': _num(0, 100)}, ['action']),
         fn('duck_relax', '卸力（放松电机），会回读确认扭矩真关。', {}, []),
         fn('duck_shutdown', '关机。软件更新/标定中会被拒绝；由主程序编排坐→卸力→断电。', {}, []),
         fn('duck_camera', '获取摄像头当前画面。用户问「前面是什么/看看周围/识别一下」等需要视觉判断时调用，系统把实时图片传给模型。', {}, []),

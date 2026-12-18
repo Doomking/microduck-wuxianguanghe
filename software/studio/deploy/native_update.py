@@ -465,7 +465,7 @@ class Transaction:
             try:
                 self.assert_controllers_stopped()
                 identity = self.process(expected, ARGS+(['--commissioning'] if mode=='commissioning' else []))
-                hello = self.ctx.rpc('hello')
+                hello = self.ctx.rpc('hello', {'api_version': IPC_API})
                 # Rollback verifies each reviewed binary's original contract.
                 expected_ipc = IPC_API if expected==REVIEWED_SHA256 else PREDECESSOR_IPC_API.get(expected)
                 if expected_ipc is None: self.refuse('主程序摘要没有已审核的 IPC 版本')

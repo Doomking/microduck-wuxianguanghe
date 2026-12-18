@@ -17,6 +17,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('干跑', r.stdout)
         self.assertIn('duck_voice.py', r.stdout)
         self.assertIn('voice_arbiter.py', r.stdout)
+        self.assertIn('voice_volume.py', r.stdout)
         self.assertIn('microduck-voice-arbiter', r.stdout)
         self.assertIn('/opt/duck-voice/', r.stdout)
         self.assertIn('release-wuxianguanghe.pub', r.stdout)

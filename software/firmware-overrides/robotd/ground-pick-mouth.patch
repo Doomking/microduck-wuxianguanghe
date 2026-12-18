@@ -1,0 +1,413 @@
+diff --git a/microduck-hd1910/firmware/deploy/robotd.toml b/microduck-hd1910/firmware/deploy/robotd.toml
+index bef4608..e249a18 100644
+--- a/microduck-hd1910/firmware/deploy/robotd.toml
++++ b/microduck-hd1910/firmware/deploy/robotd.toml
+@@ -222,6 +222,12 @@ mode = "walk"
+ # ground_pick_period = 4.0
+ # ground_pick_action_scale = 1.0
+ # ground_pick_gain_ratio = 1.0
++# A pick trained with a scripted beak: robotd plays it on the pick's own phase, open to this
++# (robot.mouth units; 0.88 is the trained 26°) over 2-10% of the cycle, closed on the object over
++# the 6% from ground_pick_mouth_close. This P0 build defaults ground_pick_mouth to 0.88 (armed for
++# the HD-1910 duck); set 0.0 to leave the mouth to the trigger through a pick.
++# ground_pick_mouth = 0.88
++# ground_pick_mouth_close = 0.30
+ 
+ # How long a kick window stays on the kick network, seconds.
+ # kick_duration = 0.5
+diff --git a/microduck-hd1910/firmware/robotd-params/src/lib.rs b/microduck-hd1910/firmware/robotd-params/src/lib.rs
+index 579aa2e..c2bf3f2 100644
+--- a/microduck-hd1910/firmware/robotd-params/src/lib.rs
++++ b/microduck-hd1910/firmware/robotd-params/src/lib.rs
+@@ -911,6 +911,14 @@ pub struct PolicyParams {
+     pub ground_pick_action_scale: Option<f64>,
+     /// Gain multiplier while the ground pick runs.
+     pub ground_pick_gain_ratio: f64,
++    /// The beak opening, 0..1 in `robot.mouth` units, that the ground pick plays on its own
++    /// phase clock: for a pick trained with a scripted mouth, which no client can play — padd
++    /// re-sends the trigger's mouth every tick, and its clock is not the pick's. Defaults to
++    /// `DEFAULT_GROUND_PICK_MOUTH`; set `0.0` to leave the mouth to the intent, as at any
++    /// other time.
++    pub ground_pick_mouth: Option<f64>,
++    /// The pick phase at which that beak starts closing on what it reached for.
++    pub ground_pick_mouth_close: f64,
+     /// The one-shot skills this robot has, in priority order.
+     ///
+     /// Empty means the built-in three — kicks and roulade, with the numbers they have always
+@@ -1287,6 +1295,12 @@ pub const DAEMON_OWNED_SKILLS: [&str; 2] = ["ground_pick", "sit_toggle"];
+ /// The ground pick hands back at this fraction of its cycle when the set does not say — the
+ /// prototype's cutoff. Ending at 100% replays the reach on the way out.
+ pub const DEFAULT_GROUND_PICK_END_PHASE: f64 = 0.7;
++/// The beak opening the ground pick plays when the config does not name one, in `robot.mouth`
++/// units: the trained 26° of the HD-1910 `ground-grasp` mouth schedule. `0.0` turns the schedule
++/// off and leaves the mouth to the intent; a file that names a value overrides this.
++pub const DEFAULT_GROUND_PICK_MOUTH: f64 = 0.88;
++/// The pick phase at which that beak starts closing — `CLOSE_START` in `microduck_rl`.
++pub const DEFAULT_GROUND_PICK_MOUTH_CLOSE: f64 = 0.30;
+ /// How long the sitstand network rises (posture flag 0) before the gait takes over, when the
+ /// set does not say. 1 s is enough on the robot — velstand owns the tail of the rise fine.
+ pub const DEFAULT_SITSTAND_RISE_S: f64 = 1.0;
+@@ -1481,6 +1495,9 @@ pub struct ResolvedPolicy {
+     pub ground_pick_end_phase: f64,
+     pub ground_pick_action_scale: f64,
+     pub ground_pick_gain_ratio: f64,
++    /// The beak opening the pick plays; `None` leaves the mouth to the intent.
++    pub ground_pick_mouth: Option<f64>,
++    pub ground_pick_mouth_close: f64,
+     /// Seconds the sitstand network rises before the gait takes over.
+     pub sitstand_rise_s: f64,
+     /// Seconds the seat takes to settle after the flag flips.
+@@ -1697,6 +1714,8 @@ impl PolicyParams {
+                     Mode::Roller => 0.8,
+                 }),
+             ground_pick_gain_ratio: self.ground_pick_gain_ratio,
++            ground_pick_mouth: self.ground_pick_mouth,
++            ground_pick_mouth_close: self.ground_pick_mouth_close,
+             sitstand_rise_s: seat.map_or(DEFAULT_SITSTAND_RISE_S, |t| t.rise_s),
+             sitstand_ramp_s: seat.map_or(DEFAULT_SITSTAND_RAMP_S, |t| t.ramp_s),
+             skills,
+@@ -1787,6 +1806,9 @@ impl Default for PolicyParams {
+             ground_pick_period: None,
+             ground_pick_action_scale: None,
+             ground_pick_gain_ratio: 1.0,
++            ground_pick_mouth: Some(DEFAULT_GROUND_PICK_MOUTH),
++            // The grasp pick's training schedule (`CLOSE_START` in `microduck_rl`).
++            ground_pick_mouth_close: DEFAULT_GROUND_PICK_MOUTH_CLOSE,
+             skills: Vec::new(),
+             voltage_adapt: true,
+             nominal_voltage: 7.4,
+@@ -2727,6 +2749,46 @@ mod tests {
+         );
+     }
+ 
++    /// The pick's beak defaults to the trained opening, and a file can still override it or
++    /// turn the schedule off: this P0 build arms the mouth for the HD-1910 duck, whose root-owned
++    /// config carries no key for it; `0.0` leaves the mouth to the intent as before.
++    #[test]
++    fn the_ground_pick_mouth_defaults_to_the_trained_opening() {
++        let dir = tempfile::tempdir().unwrap();
++        let unset = Params::load(&write(dir.path(), "[policy]\n"), true)
++            .unwrap()
++            .policy
++            .resolved();
++        assert_eq!(unset.ground_pick_mouth, Some(DEFAULT_GROUND_PICK_MOUTH));
++        assert_eq!(
++            unset.ground_pick_mouth_close,
++            DEFAULT_GROUND_PICK_MOUTH_CLOSE,
++            "the training schedule"
++        );
++
++        let set = Params::load(
++            &write(
++                dir.path(),
++                "[policy]\nground_pick_mouth = 0.6\nground_pick_mouth_close = 0.32\n",
++            ),
++            true,
++        )
++        .unwrap()
++        .policy
++        .resolved();
++        assert_eq!(set.ground_pick_mouth, Some(0.6));
++        assert_eq!(set.ground_pick_mouth_close, 0.32);
++
++        let off = Params::load(
++            &write(dir.path(), "[policy]\nground_pick_mouth = 0.0\n"),
++            true,
++        )
++        .unwrap()
++        .policy
++        .resolved();
++        assert_eq!(off.ground_pick_mouth, Some(0.0), "0.0 is the off switch");
++    }
++
+     /// **The set says how the sit↔stand is timed.** The rise was a literal second and the
+     /// shutdown sit a literal four; the scripted posture-flag entry carries both.
+     #[test]
+@@ -3557,6 +3619,8 @@ mod tests {
+         );
+         assert_eq!(p.ground_pick_period, 4.0);
+         assert_eq!(p.ground_pick_gain_ratio, 1.0);
++        assert_eq!(p.ground_pick_mouth, Some(DEFAULT_GROUND_PICK_MOUTH));
++        assert_eq!(p.ground_pick_mouth_close, DEFAULT_GROUND_PICK_MOUTH_CLOSE);
+         // The three one-shots and their numbers, which used to be four flat keys here.
+         let skill = |name: &str| {
+             p.skills
+diff --git a/microduck-hd1910/firmware/robotd-params/src/registry.rs b/microduck-hd1910/firmware/robotd-params/src/registry.rs
+index b4b12e5..4905236 100644
+--- a/microduck-hd1910/firmware/robotd-params/src/registry.rs
++++ b/microduck-hd1910/firmware/robotd-params/src/registry.rs
+@@ -287,6 +287,16 @@ pub const REGISTRY: &[Entry] = &[
+         Kind::Float,
+         "Gain multiplier during the ground pick",
+     ),
++    entry(
++        "policy.ground_pick_mouth",
++        Kind::OptionalFloat,
++        "Beak opening the ground pick plays on its phase (default 0.88; 0 = the mouth follows the intent)",
++    ),
++    entry(
++        "policy.ground_pick_mouth_close",
++        Kind::Float,
++        "Pick phase at which that beak starts closing (default 0.30)",
++    ),
+     feature(
+         "policy.voltage_adapt",
+         Kind::Bool,
+diff --git a/microduck-hd1910/firmware/robotd/src/control.rs b/microduck-hd1910/firmware/robotd/src/control.rs
+index 1537d32..0860169 100644
+--- a/microduck-hd1910/firmware/robotd/src/control.rs
++++ b/microduck-hd1910/firmware/robotd/src/control.rs
+@@ -46,6 +46,14 @@ const HEAD_JOINTS: std::ops::Range<usize> = 5..9;
+ /// dropped packet, far too short to mistake a fresh press for a hold.
+ const CHAIN_WINDOW: f64 = 0.15;
+ 
++/// The ground pick's scripted beak, as fractions of the pick's cycle: it opens over
++/// 0.02..0.10, and closes over `ground_pick_mouth_close` plus 0.06. Constants because they are
++/// the schedule the pick was trained on (`MouthScheduleActionCfg`, `microduck_rl` branch
++/// `ground-grasp`); only the close has a key, being the moment that has to meet the object.
++const PICK_MOUTH_OPEN_START: f64 = 0.02;
++const PICK_MOUTH_OPEN_END: f64 = 0.10;
++const PICK_MOUTH_CLOSE_LEN: f64 = 0.06;
++
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub struct Tuning {
+     /// Scales raw policy output before it becomes a joint offset. The prototype's current
+@@ -88,6 +96,11 @@ pub struct SkillTuning {
+     pub ground_pick_action_scale: f64,
+     /// Gain multiplier while the pick runs.
+     pub ground_pick_gain_ratio: f64,
++    /// The beak opening the pick plays on its phase, in `robot.mouth` units. `None` leaves the
++    /// mouth to the intent — see [`Controller::ground_pick_mouth`].
++    pub ground_pick_mouth: Option<f64>,
++    /// The pick phase at which that beak starts closing.
++    pub ground_pick_mouth_close: f64,
+     /// How long the sitstand network rises (posture flag 0) before the main policy takes over.
+     /// 1 s is enough on the robot — velstand owns the tail of the rise fine.
+     pub sitstand_rise_s: f64,
+@@ -106,6 +119,8 @@ impl Default for SkillTuning {
+             ground_pick_end_phase: robotd_params::DEFAULT_GROUND_PICK_END_PHASE,
+             ground_pick_action_scale: 1.0,
+             ground_pick_gain_ratio: 1.0,
++            ground_pick_mouth: Some(robotd_params::DEFAULT_GROUND_PICK_MOUTH),
++            ground_pick_mouth_close: robotd_params::DEFAULT_GROUND_PICK_MOUTH_CLOSE,
+             sitstand_rise_s: robotd_params::DEFAULT_SITSTAND_RISE_S,
+             sitstand_ramp_s: robotd_params::DEFAULT_SITSTAND_RAMP_S,
+             skills: Vec::new(),
+@@ -113,6 +128,22 @@ impl Default for SkillTuning {
+     }
+ }
+ 
++/// The pick's beak at `phase`: closed, opening, held open, closing, closed — the training
++/// env's `mouth_schedule_fraction` times the configured opening. `None` without a pick or an
++/// opening. Closed is `mouth_target(0.0)`, −5°, past where the pads meet: it squeezes what it
++/// holds, as in training.
++fn pick_mouth(skills: &SkillTuning, phase: Option<f64>) -> Option<f64> {
++    let (open, phase) = (skills.ground_pick_mouth?, phase?);
++    // `ground_pick_mouth = 0.0` is the off switch: the intent keeps the mouth through a pick.
++    if open <= 0.0 {
++        return None;
++    }
++    let opening = ((phase - PICK_MOUTH_OPEN_START) / (PICK_MOUTH_OPEN_END - PICK_MOUTH_OPEN_START))
++        .clamp(0.0, 1.0);
++    let closing = ((phase - skills.ground_pick_mouth_close) / PICK_MOUTH_CLOSE_LEN).clamp(0.0, 1.0);
++    Some(open * opening * (1.0 - closing))
++}
++
+ /// One tick's worth of decisions, for the caller to act on and report.
+ #[derive(Debug, Clone, PartialEq)]
+ pub struct Step {
+@@ -403,6 +434,18 @@ impl Controller {
+         Ok(())
+     }
+ 
++    /// The beak opening the running ground pick plays, for the caller to write in place of the
++    /// mouth intent. `None` when no pick runs or none is configured — the intent's mouth then.
++    ///
++    /// Keyed on this pick's own phase because nothing outside can be: padd re-sends the
++    /// trigger's mouth every tick, and a cue timed from the button press would also play for a
++    /// pick that was refused. Read after [`Self::step`], the phase is one tick ahead of the one
++    /// the legs ran on — 0.005 of a 4 s cycle, inside the ±0.01 the close is jittered by in
++    /// training.
++    pub fn ground_pick_mouth(&self) -> Option<f64> {
++        pick_mouth(&self.skills, self.ground_pick)
++    }
++
+     /// Every one-shot skill this robot has, in priority order — what a client may ask for.
+     pub fn skill_names(&self) -> Vec<String> {
+         self.skills
+@@ -929,6 +972,14 @@ mod tests {
+         assert_eq!(s.ground_pick_end_phase, 0.7);
+         assert_eq!(s.ground_pick_action_scale, 1.0);
+         assert_eq!(s.ground_pick_gain_ratio, 1.0);
++        assert_eq!(
++            s.ground_pick_mouth,
++            Some(robotd_params::DEFAULT_GROUND_PICK_MOUTH)
++        );
++        assert_eq!(
++            s.ground_pick_mouth_close,
++            robotd_params::DEFAULT_GROUND_PICK_MOUTH_CLOSE
++        );
+         assert_eq!(s.sitstand_rise_s, 1.0);
+         assert_eq!(s.sitstand_ramp_s, 2.0);
+         // The one-shots' numbers live with the skills now — `robotd_params` owns the built-in
+@@ -949,6 +1000,108 @@ mod tests {
+         assert!(standing_gain < t.gain);
+     }
+ 
++    /// The pick's beak plays the schedule the pick was trained with — closed as it starts, open
++    /// on the way down, closed on the object from `ground_pick_mouth_close` on — by default, and
++    /// nothing at all outside a pick or when the file turns it off, where the intent owns the
++    /// mouth.
++    #[test]
++    fn the_pick_mouth_plays_the_training_schedule() {
++        let skills = SkillTuning::default();
++        assert_eq!(skills.ground_pick_mouth, Some(0.88), "armed by default");
++        let at = |phase: f64| pick_mouth(&skills, Some(phase)).expect("configured and running");
++        assert_eq!(at(0.0), 0.0, "closed as the pick starts");
++        assert!((at(0.06) - 0.44).abs() < 1e-9, "halfway open at 0.06");
++        assert_eq!(at(0.2), 0.88, "fully open on the way down");
++        assert!((at(0.33) - 0.44).abs() < 1e-9, "halfway closed at 0.33");
++        for phase in [0.4, 0.5, 0.7] {
++            assert_eq!(at(phase), 0.0, "closed on the object at {phase}");
++        }
++
++        assert_eq!(
++            pick_mouth(&skills, None),
++            None,
++            "no pick: the intent's mouth"
++        );
++        assert_eq!(
++            pick_mouth(
++                &SkillTuning {
++                    ground_pick_mouth: None,
++                    ..skills.clone()
++                },
++                Some(0.2)
++            ),
++            None,
++            "absent: today's mouth, unchanged"
++        );
++        assert_eq!(
++            pick_mouth(
++                &SkillTuning {
++                    ground_pick_mouth: Some(0.0),
++                    ..skills.clone()
++                },
++                Some(0.2)
++            ),
++            None,
++            "0.0 turns the schedule off"
++        );
++    }
++
++    /// A controller with every slot loaded — the feedforward fixture stands in for each net, which
++    /// is all the gating needs — and two skills: a kick that does not chain and a roll that does.
++    fn full_controller() -> Controller {
++        let net = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
++            .join("../duck-control/tests/fixtures/feedforward.onnx");
++        let policy = Policy::load(
++            &duck_control::policy::PolicyPaths {
++                walk: net.clone(),
++                sitstand: Some(net.clone()),
++                ground_pick: Some(net.clone()),
++                skills: vec![net.clone(), net],
++                ..Default::default()
++            },
++            0.05,
++        )
++        .unwrap();
++        let skill = |name: &str, duration: f64, chain: bool| robotd_params::SkillDef {
++            name: name.to_owned(),
++            duration,
++            chain,
++            ..Default::default()
++        };
++        Controller::new(
++            policy,
++            Tuning::default(),
++            SkillTuning {
++                skills: vec![skill("kick_left", 0.5, false), skill("roulade", 1.0, true)],
++                ..SkillTuning::default()
++            },
++        )
++    }
++
++    fn tick(controller: &mut Controller, seconds: f64) {
++        let sensors = duck_control::Sensors::default();
++        for _ in 0..(seconds / 0.02).round() as usize {
++            controller
++                .step(&sensors, &Command::default(), false, 0.02, 1.0)
++                .unwrap();
++        }
++    }
++
++    /// The beak belongs to the pick that plays it: nothing before the pick, the schedule while it
++    /// runs, and the intent's mouth again once it hands back.
++    #[test]
++    #[ignore = "requires ONNX Runtime >= 1.23"]
++    fn the_pick_mouth_ends_with_the_pick() {
++        let mut c = full_controller();
++        assert_eq!(c.skills.ground_pick_mouth, Some(0.88), "armed by default");
++        assert_eq!(c.ground_pick_mouth(), None);
++        assert_eq!(c.start_ground_pick(), Ok(()));
++        tick(&mut c, 0.8);
++        assert_eq!(c.ground_pick_mouth(), Some(0.88), "open on the way down");
++        tick(&mut c, 2.4);
++        assert_eq!(c.ground_pick_mouth(), None, "the pick has handed back");
++    }
++
+     /// The ground pick ends at 70% of its cycle — ending at 100% replays the reach on the
+     /// way out, which is the prototype bug the 0.7 cutoff fixed there. The cutoff and the rise
+     /// come from the set's manifest now; these are what a board with no manifest gets.
+diff --git a/microduck-hd1910/firmware/robotd/src/main.rs b/microduck-hd1910/firmware/robotd/src/main.rs
+index a5d8aff..c55eb03 100644
+--- a/microduck-hd1910/firmware/robotd/src/main.rs
++++ b/microduck-hd1910/firmware/robotd/src/main.rs
+@@ -2120,6 +2120,8 @@ fn try_controller(
+             ground_pick_end_phase: policy_cfg.ground_pick_end_phase,
+             ground_pick_action_scale: policy_cfg.ground_pick_action_scale,
+             ground_pick_gain_ratio: policy_cfg.ground_pick_gain_ratio,
++            ground_pick_mouth: policy_cfg.ground_pick_mouth,
++            ground_pick_mouth_close: policy_cfg.ground_pick_mouth_close,
+             sitstand_rise_s: policy_cfg.sitstand_rise_s,
+             sitstand_ramp_s: policy_cfg.sitstand_ramp_s,
+             skills: policy_cfg.skills.clone(),
+@@ -4005,9 +4007,16 @@ async fn control_loop<T: RobotIo>(
+             imu_warm,
+             powered_off,
+         );
++        // The mouth is not part of any policy; the intent moves it, except under a ground pick
++        // that is driving and plays its own trained beak (`[policy] ground_pick_mouth`).
+         if mouth_ready && theremin_state.is_none() && chorale_state.is_none() {
+-            targets[duck_control::model::MOUTH_INDEX] =
+-                duck_control::model::mouth_target(snapshot.mouth);
++            let pick_mouth = if driving {
++                controller.as_ref().and_then(Controller::ground_pick_mouth)
++            } else {
++                None
++            };
++            let mouth = pick_mouth.unwrap_or(snapshot.mouth);
++            targets[duck_control::model::MOUTH_INDEX] = duck_control::model::mouth_target(mouth);
+         }
+ 
+         // Expose the same per-joint hold targets enforced by the Feetech writer.
+diff --git a/microduck-hd1910/firmware/robotd/src/unfiltered_skill_tests.rs b/microduck-hd1910/firmware/robotd/src/unfiltered_skill_tests.rs
+index 6a6a441..89aab15 100644
+--- a/microduck-hd1910/firmware/robotd/src/unfiltered_skill_tests.rs
++++ b/microduck-hd1910/firmware/robotd/src/unfiltered_skill_tests.rs
+@@ -34,11 +34,15 @@ fn configured() -> (Controller, Policy) {
+         ground_pick_end_phase: resolved.ground_pick_end_phase,
+         ground_pick_action_scale: resolved.ground_pick_action_scale,
+         ground_pick_gain_ratio: resolved.ground_pick_gain_ratio,
++        ground_pick_mouth: resolved.ground_pick_mouth,
++        ground_pick_mouth_close: resolved.ground_pick_mouth_close,
+         ..Default::default()
+     };
+     assert_eq!(skills.ground_pick_period, 4.0);
+     assert_eq!(skills.ground_pick_end_phase, 0.7);
+     assert_eq!(skills.ground_pick_action_scale, 1.0);
++    assert_eq!(skills.ground_pick_mouth, Some(0.88));
++    assert_eq!(skills.ground_pick_mouth_close, 0.30);
+     let c = Controller::new(
+         Policy::load(&paths, 0.05).unwrap(),
+         Tuning {

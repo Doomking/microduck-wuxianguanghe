@@ -823,7 +823,7 @@ class BundleTransaction:
             try:
                 identity=self.base.process(expected,self.legacy.ARGS+(['--commissioning'] if mode=='commissioning' else []))
                 ipc=self.legacy.IPC_API if expected==ROBOTD_SHA256 else self.legacy.PREDECESSOR_IPC_API.get(expected)
-                if self.ctx.rpc('hello').get('api_version')!=ipc:self.refuse('主程序 IPC 不匹配')
+                if self.ctx.rpc('hello', {'api_version': ipc}).get('api_version')!=ipc:self.refuse('主程序 IPC 不匹配')
                 if expected==ROBOTD_SHA256:
                     rc,out,_=self.ctx.run([ROBOTD,'deployment-info'])
                     if rc or json.loads(out)!=self.legacy.DEPLOYMENT_INFO:self.refuse('主程序构建元数据不匹配')

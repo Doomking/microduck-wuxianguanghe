@@ -14,7 +14,8 @@ import time
 
 # ---- 响应分流：运动工具 vs 对话 ----
 # 这些工具会驱动鸭子运动/电源，反馈必须用确定短语，不能让模型自由发挥。
-# duck_camera/duck_sound/duck_head 等非运动工具不在此列，走模型音频。
+# duck_camera/duck_volume/duck_head 等非运动工具不在此列，走模型音频；
+# duck_sound 成功由上层静默执行（不触发模型语音，避免盖住叫声）。
 MOTION_TOOLS = frozenset({
     'duck_move', 'duck_step', 'duck_spin', 'duck_stand', 'duck_sit',
     'duck_start_walk', 'duck_stop', 'duck_skill', 'duck_relax', 'duck_shutdown',
@@ -110,10 +111,18 @@ def session_update(config, tools):
                  '右转 duck_move{vx:0,vy:0,vyaw:-0.6,seconds:3}。执行结果由系统告诉你，再据结果回复。')
     vision_rule = ('\n【看画面硬规则】duck_camera 每张图都是「当前这一帧」。只描述这一帧；'
                    '认不出是谁就说「一个人/没看清」，禁止猜名字或引用之前画面里的人。')
+    voice_rule = ('\n【声音与音量硬规则】用户要求调节音量或静音时必须调用 duck_volume，禁止只口头回复：'
+                  '说「音量调到 N/音量 N」→ duck_volume{action:"set",level:N}（0–100）；'
+                  '「大声一点/音量调大」→ duck_volume{action:"up"}；「小声一点/音量调小」→ duck_volume{action:"down"}；'
+                  '「静音/关掉声音」→ duck_volume{action:"mute"}；「取消静音/恢复声音」→ duck_volume{action:"unmute"}。'
+                  'duck_volume 只控制喇叭，不影响麦克风。'
+                  '用户说「叫一声/叫一下/嘎一声」→ 调用一次 duck_sound{tag:"chirp"}；'
+                  '说「喊一声/喊一下/喊叫/大叫/吼一声」→ 调用一次 duck_sound{tag:"alarm"}。'
+                  '每次只调用一次，禁止连续叫或循环，禁止使用 wheee。执行结果由系统告诉你，再据结果回复。')
     session = {
         'modalities': ['text', 'audio'],
         'voice': config.get('voice', 'Tina'),
-        'instructions': (config.get('system_prompt', '') or '') + tool_rule + vision_rule,
+        'instructions': (config.get('system_prompt', '') or '') + tool_rule + vision_rule + voice_rule,
         'tools': tools or [],
         'audio': {'input': {'format': {'type': 'pcm', 'sample_rate': 16000}},
                   'output': {'format': {'type': 'pcm', 'sample_rate': 24000}}},

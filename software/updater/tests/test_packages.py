@@ -44,7 +44,7 @@ class Packages(unittest.TestCase):
                      'software/duck-echo/build_rnnoise.py','software/duck-echo/microphone_inputs.py',
                      'software/duck-voice/duck_voice.py','software/duck-voice/voice_tools.py',
                      'software/duck-voice/voice_client.py','software/duck-voice/voice_avoid.py',
-                     'software/duck-voice/duck-voice.service'):
+                     'software/duck-voice/voice_volume.py','software/duck-voice/duck-voice.service'):
             self.assertIsNotNone(runtime_path(name),name)
         for name in ('software/studio/state/password.json','software/studio/tests/test_http.py',
                      'software/studio/dev/fake_robotd.py','software/studio/deps/__pycache__/key.pyc',

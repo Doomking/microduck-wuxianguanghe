@@ -6,7 +6,7 @@ import unittest
 from voice_client import RealtimeClient, VoiceSession
 from voice_tools import ToolExecutor
 from mock_realtime import MockRealtimeServer, tool_call_event, audio_event
-from test_voice_tools import FakeRobot
+from test_voice_tools import FakeRobot, FakeVolume
 from duck_voice import realtime_url
 
 
@@ -32,10 +32,10 @@ class SessionSim(unittest.IsolatedAsyncioTestCase):
                 break
             await asyncio.sleep(0.01)
 
-    def make_session(self, pad_state=None, avoidance=None):
+    def make_session(self, pad_state=None, avoidance=None, volume=None):
         url = realtime_url(self.config['base_url'], self.config['model'])
         client = RealtimeClient(url, {'Authorization': 'Bearer k'})
-        ex = ToolExecutor(self.robot, pad_state=pad_state, avoidance=avoidance)
+        ex = ToolExecutor(self.robot, pad_state=pad_state, avoidance=avoidance, volume=volume)
         return VoiceSession(client, ex, self.config, self.audio.append, self.phrases.append,
                             tools=[{'name': 'duck_move'}])
 
@@ -150,6 +150,63 @@ class SessionSim(unittest.IsolatedAsyncioTestCase):
         action = await s.handle_event(await s.client.recv())
         self.assertEqual(action['phrase'], '已卸力')
         self.assertIn('robot.relax', self.robot.methods())
+        await s.client.close()
+
+
+    async def test_sound_tool_is_silent_once_with_mute_window(self):
+        # 「叫一声」→ 只响一次，返回静音窗口，不发 response.create（不让模型说话盖住叫声）。
+        self.mock.on('input_audio_buffer.append', [tool_call_event('c1', 'duck_sound', {'tag': 'chirp'})])
+        s = self.make_session()
+        await s.setup()
+        await s.send_audio('AAAA')
+        action = await s.handle_event(await s.client.recv())
+        self.assertEqual(action['action'], 'silent_action')
+        self.assertEqual(action['result']['tag'], 'chirp')
+        self.assertGreater(action['mute_s'], 0.4)
+        self.assertEqual(self.robot.methods().count('robot.sound'), 1)
+        await self.wait_type('conversation.item.create')
+        await asyncio.sleep(0.02)
+        self.assertNotIn('response.create', self.mock.types())  # 不再让模型出声
+        await s.client.close()
+
+    async def test_sound_failure_lets_model_explain(self):
+        self.robot.responses['robot.sound'] = {'accepted': False, 'reason': '声卡忙'}
+        self.mock.on('input_audio_buffer.append', [tool_call_event('c1', 'duck_sound', {'tag': 'alarm'})])
+        s = self.make_session()
+        await s.setup()
+        await s.send_audio('AAAA')
+        action = await s.handle_event(await s.client.recv())
+        self.assertEqual(action['action'], 'model_response')
+        self.assertFalse(action['result']['accepted'])
+        self.assertIn('声卡忙', action['result']['reason'])
+        await self.wait_type('response.create')
+        self.assertIn('response.create', self.mock.types())
+        await s.client.close()
+
+    async def test_no_tool_sound_intent_runs_once_silently(self):
+        # 模型没调工具但用户说了「叫一声」→ 本地兜底只叫一次，不发模型回复。
+        s = self.make_session()
+        await s.setup()
+        s.last_user_text = '叫一声'
+        action = await s.handle_event({'type': 'response.done'})
+        self.assertEqual(action['action'], 'silent_action')
+        self.assertEqual(self.robot.methods().count('robot.sound'), 1)
+        await asyncio.sleep(0.02)
+        self.assertNotIn('response.create', self.mock.types())
+        await s.client.close()
+
+    async def test_volume_tool_executes_and_lets_model_confirm(self):
+        vol = FakeVolume({'accepted': True, 'action': 'set', 'level': 42})
+        self.mock.on('input_audio_buffer.append', [tool_call_event('c1', 'duck_volume', {'action': 'set', 'level': 42})])
+        s = self.make_session(volume=vol)
+        await s.setup()
+        await s.send_audio('AAAA')
+        action = await s.handle_event(await s.client.recv())
+        self.assertEqual(vol.calls, [('set', 42)])
+        self.assertEqual(action['action'], 'model_response')
+        self.assertTrue(action['result']['accepted'])
+        await self.wait_type('response.create')
+        self.assertIn('response.create', self.mock.types())
         await s.client.close()
 
 

@@ -91,6 +91,8 @@ class Bootstrap(unittest.TestCase):
             dv=(root/'etc/systemd/system/duck-voice.service').read_text()
             self.assertIn('current/duck-voice/duck_voice.py',dv)
             self.assertIn('Conflicts=duck-echo.service',dv)
+            self.assertIn('StateDirectory=duck-voice',dv)
+            self.assertIn('StateDirectoryMode=0700',dv)
             arb=(root/'etc/systemd/system/microduck-voice-arbiter.service').read_text()
             self.assertIn('current/duck-voice/voice_arbiter.py',arb)
             self.assertIn('User=root',arb)

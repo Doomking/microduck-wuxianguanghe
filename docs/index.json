@@ -122,6 +122,11 @@
    "status": "current"
   },
   {
+   "path": "docs/拾取不张嘴-调研与方案.md",
+   "topic": "拾取不张嘴根因、P0/P1 方案与验收",
+   "status": "current"
+  },
+  {
    "path": "tools/servo-web/README.md",
    "topic": "舵机调试台",
    "status": "current"
