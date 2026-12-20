@@ -5,6 +5,8 @@
 """
 import re
 
+from voice_confirm import danger_tool_for
+
 # 方向参数（duck_move）。前进默认 vx=0.15/5 秒（模型高频漏给 vx 的地方）。
 MOTION_MAP = (
     (('前进', '向前走', '往前走', '向前', '走', '往前'), 'duck_move', {'vx': 0.15, 'vy': 0, 'vyaw': 0, 'seconds': 5}),
@@ -54,10 +56,17 @@ def _normalize(text):
 
 
 def from_text(text):
-    """解析明确指令；非明确口令/否定/引用/疑问返回 None。"""
+    """解析明确指令；非明确口令/否定/引用/疑问返回 None。
+
+    危险操作（卸力/关机）只认整句「确认卸力」/「确认关机」——普通「卸力」「关机」仍然返回 None，
+    不会因为模型没调工具就被本地兜底执行。命中后仍要过 VoiceSession 的确认票校验。
+    """
     t = _normalize(text)
     if t is None:
         return None
+    confirm_tool = danger_tool_for(text)
+    if confirm_tool:
+        return confirm_tool, {}
     # 音量与叫声优先于运动词，避免带「走/站」等字的音量口令被误判成运动。
     if _contains(t, VOLUME_UNMUTE):
         return 'duck_volume', {'action': 'unmute'}

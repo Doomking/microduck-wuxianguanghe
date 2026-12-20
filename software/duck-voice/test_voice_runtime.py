@@ -6,7 +6,10 @@
 import array
 import asyncio
 import math
+import tempfile
+import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import json
@@ -321,6 +324,147 @@ class AvoidanceHeartbeatLogTests(unittest.TestCase):
         self.assertIn('票0/3', lines[-1])
         self.assertEqual(len({ln.split('tick')[1] for ln in lines}), 3)   # 每行 tick 数不同
 
+
+
+class FakePlayAudio:
+    """假声卡：只记录 play 调用；raise_on_play 可模拟声卡忙。"""
+    def __init__(self, raise_on_play=False):
+        self.played = []
+        self.raise_on_play = raise_on_play
+
+    def play(self, frames, rate):
+        if self.raise_on_play:
+            raise OSError('声卡忙')
+        self.played.append((len(frames), rate))
+
+
+class FakeSoundRobot:
+    """只关心 robot.sound 的假 robot。"""
+    def __init__(self, fail=False):
+        self.calls = []
+        self.fail = fail
+
+    async def call(self, method, params=None):
+        self.calls.append((method, params or {}))
+        if self.fail:
+            raise RuntimeError('robotd 不通')
+        return {'accepted': True}
+
+    def methods(self):
+        return [m for m, _ in self.calls]
+
+
+class PhraseWavTests(unittest.TestCase):
+    def test_known_phrases_map_to_bundled_files(self):
+        import voice_battery as vb
+        for phrase, name in (('已卸力', 'phrase_relaxed.wav'), ('即将关机', 'phrase_shutdown.wav'),
+                             (vb.PHRASE_LOW, 'battery_low_15.wav'),
+                             (vb.PHRASE_CRITICAL, 'battery_critical_10.wav')):
+            path = vr.phrase_wav_path(phrase)
+            self.assertEqual(path.name, name)
+            self.assertEqual(path.parent, vr.HERE)
+            self.assertTrue(path.exists(), path)   # 随包资产必须在
+
+    def test_unknown_phrase_has_no_file(self):
+        self.assertIsNone(vr.phrase_wav_path('前进了'))
+        self.assertIsNone(vr.phrase_wav_path(None))
+
+    def test_base_override(self):
+        self.assertEqual(vr.phrase_wav_path('已卸力', base='/tmp').parent, Path('/tmp'))
+
+    def test_real_assets_are_playable_mono_pcm16_16k(self):
+        import voice_battery as vb
+        for phrase in ('已卸力', '即将关机', vb.PHRASE_LOW, vb.PHRASE_CRITICAL):
+            loaded = vr.load_phrase_pcm(phrase)
+            self.assertIsNotNone(loaded, phrase)
+            frames, rate = loaded
+            self.assertEqual(rate, 16000)
+            self.assertGreater(len(frames), 16000)      # 至少 0.5 秒
+            self.assertEqual(len(frames) % 2, 0)
+
+    def test_wav_reader_rejects_wrong_format(self):
+        import wave
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'bad.wav'
+            with wave.open(str(p), 'wb') as w:
+                w.setnchannels(2)          # 立体声
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(b'\x00' * 400)
+            with self.assertRaises(ValueError) as cm:
+                vr.load_wav_pcm(p)
+            self.assertIn('单声道', str(cm.exception))
+
+            with wave.open(str(p), 'wb') as w:
+                w.setnchannels(1)
+                w.setsampwidth(1)          # 8-bit
+                w.setframerate(16000)
+                w.writeframes(b'\x00' * 400)
+            with self.assertRaises(ValueError) as cm:
+                vr.load_wav_pcm(p)
+            self.assertIn('16-bit', str(cm.exception))
+
+            with wave.open(str(p), 'wb') as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(b'')         # 空音频
+            with self.assertRaises(ValueError) as cm:
+                vr.load_wav_pcm(p)
+            self.assertIn('空', str(cm.exception))
+
+    def test_missing_file_returns_none_without_raising(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertIsNone(vr.load_phrase_pcm('已卸力', base=td))
+            self.assertIsNone(vr.load_phrase_pcm('没这个短语', base=td))
+
+
+class AnnouncePhraseTests(unittest.TestCase):
+    def test_plays_wav_and_mutes_uplink(self):
+        audio, robot = FakePlayAudio(), FakeSoundRobot()
+        gate = {'mute_until': 0.0}
+        frames = b'\x00\x00' * 16000          # 1 秒 16k PCM16
+        with mock.patch.object(vr, 'load_phrase_pcm', return_value=(frames, 16000)) as load:
+            ok = asyncio.run(vr.announce_phrase('已卸力', audio, robot, gate))
+        self.assertTrue(ok)
+        load.assert_called_once_with('已卸力', None)
+        self.assertEqual(audio.played, [(len(frames), 16000)])
+        self.assertEqual(robot.calls, [])                 # 有 WAV 就不 chirp
+        self.assertGreater(gate['mute_until'], time.monotonic() + 1.0)   # 时长＋收尾 grace
+
+    def test_missing_wav_falls_back_to_single_chirp(self):
+        audio, robot = FakePlayAudio(), FakeSoundRobot()
+        gate = {'mute_until': 0.0}
+        with mock.patch.object(vr, 'load_phrase_pcm', return_value=None):
+            ok = asyncio.run(vr.announce_phrase('已卸力', audio, robot, gate))
+        self.assertFalse(ok)
+        self.assertEqual(audio.played, [])
+        self.assertEqual(robot.calls, [('robot.sound', {'tag': 'chirp'})])
+        self.assertGreater(gate['mute_until'], time.monotonic())
+
+    def test_play_failure_falls_back_to_single_chirp(self):
+        audio, robot = FakePlayAudio(raise_on_play=True), FakeSoundRobot()
+        gate = {'mute_until': 0.0}
+        frames = b'\x00\x00' * 8000
+        with mock.patch.object(vr, 'load_phrase_pcm', return_value=(frames, 16000)):
+            ok = asyncio.run(vr.announce_phrase('已卸力', audio, robot, gate))
+        self.assertFalse(ok)
+        self.assertEqual(robot.calls, [('robot.sound', {'tag': 'chirp'})])
+
+    def test_chirp_failure_does_not_raise(self):
+        audio, robot = FakePlayAudio(), FakeSoundRobot(fail=True)
+        gate = {'mute_until': 0.0}
+        with mock.patch.object(vr, 'load_phrase_pcm', return_value=None):
+            ok = asyncio.run(vr.announce_phrase('已卸力', audio, robot, gate))
+        self.assertFalse(ok)
+        self.assertEqual(robot.methods(), ['robot.sound'])
+
+    def test_mute_window_never_shrinks(self):
+        audio, robot = FakePlayAudio(), FakeSoundRobot()
+        gate = {'mute_until': time.monotonic() + 120.0}
+        with mock.patch.object(vr, 'load_phrase_pcm', return_value=None):
+            asyncio.run(vr.announce_phrase('已卸力', audio, robot, gate))
+        self.assertGreater(gate['mute_until'], time.monotonic() + 100.0)
 
 if __name__ == '__main__':
     unittest.main()

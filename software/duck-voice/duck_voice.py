@@ -105,10 +105,17 @@ def session_update(config, tools):
     mode = config.get('mode', 'vad')
     # 运动类指令硬规则：模型必须调用工具执行，禁止只口头回应（真机反复出现「前进」只答不调工具）。
     tool_rule = ('\n【运动指令硬规则】用户要求身体动作时必须立即调用工具真正执行，禁止只说话回应。'
-                 '站=duck_stand{}；坐=duck_sit{}；停=duck_stop{}；卸力=duck_relax{}；关机=duck_shutdown{}；'
+                 '站=duck_stand{}；坐=duck_sit{}；停=duck_stop{}；'
                  '技能=duck_skill{skill}。方向参数照抄：前进 duck_move{vx:0.15,vy:0,vyaw:0,seconds:5}；'
                  '后退 duck_move{vx:-0.15,vy:0,vyaw:0,seconds:5}；左转 duck_move{vx:0,vy:0,vyaw:0.6,seconds:3}；'
                  '右转 duck_move{vx:0,vy:0,vyaw:-0.6,seconds:3}。执行结果由系统告诉你，再据结果回复。')
+    # 危险操作（卸力/关机）的确认规则：本地代码还会二次校验，这里只交代模型该怎么说话。
+    confirm_rule = ('\n【危险操作确认硬规则】卸力（duck_relax）和关机（duck_shutdown）只有用户本人完整说出'
+                    '「确认卸力」或「确认关机」这一整句时才能调用工具，不能由你代替用户确认：'
+                    '用户只说了「卸力/关机」或「确认/好/确定/确认一下/可以」，或者是在提问（「确认卸力吗」「要不要关机」）、'
+                    '否定（「不要卸力」）、引用别人的话（「他说确认关机」），一律不要调用 duck_relax/duck_shutdown，'
+                    '只用一句话请用户原话完整说「确认卸力」或「确认关机」。'
+                    '后端会二次校验：用户这一句不是完整的「确认卸力/确认关机」时，你调了也会被拒绝。')
     vision_rule = ('\n【看画面硬规则】duck_camera 每张图都是「当前这一帧」。只描述这一帧；'
                    '认不出是谁就说「一个人/没看清」，禁止猜名字或引用之前画面里的人。')
     voice_rule = ('\n【声音与音量硬规则】用户要求调节音量或静音时必须调用 duck_volume，禁止只口头回复：'
@@ -122,7 +129,8 @@ def session_update(config, tools):
     session = {
         'modalities': ['text', 'audio'],
         'voice': config.get('voice', 'Tina'),
-        'instructions': (config.get('system_prompt', '') or '') + tool_rule + vision_rule + voice_rule,
+        'instructions': ((config.get('system_prompt', '') or '') + tool_rule + confirm_rule
+                         + vision_rule + voice_rule),
         'tools': tools or [],
         'audio': {'input': {'format': {'type': 'pcm', 'sample_rate': 16000}},
                   'output': {'format': {'type': 'pcm', 'sample_rate': 24000}}},

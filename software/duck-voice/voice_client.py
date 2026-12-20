@@ -3,6 +3,9 @@
 RealtimeClient：薄 websockets 客户端（连接/发/收/关）。
 VoiceSession：协议编排——session.update 建会话、收服务端事件、执行工具、按响应分流
 （运动→固定短语并抑制模型音频；对话→模型音频）。音频采集/播放经回调注入（集成接 ALSA）。
+
+危险操作（卸力/关机）的确认门在本地代码里（voice_confirm）：模型调用前必须有用户原话
+「确认卸力」/「确认关机」换来的一次性票；没有票就拒绝，executor 根本不会被调用。
 """
 import json
 
@@ -10,6 +13,7 @@ import websockets
 
 from duck_voice import session_update, tool_result_item, route_response, image_item
 from motion_intent import from_text
+from voice_confirm import ConfirmationGate, DANGEROUS_TOOLS, denial_reason
 
 
 class RealtimeClient:
@@ -42,8 +46,10 @@ class VoiceSession:
     play_audio：回调，播模型音频（base64 PCM）。
     play_phrase：回调，播固定确认短语（预录 WAV key）。
     fixed_enabled：运动指令是否用固定短语（配置 fixed_phrase）。
+    confirm_gate：危险操作确认票（测试可注入时钟快进 TTL）。
     """
-    def __init__(self, client, executor, config, play_audio, play_phrase, tools=None):
+    def __init__(self, client, executor, config, play_audio, play_phrase, tools=None,
+                 confirm_gate=None):
         self.client = client
         self.executor = executor
         self.config = config
@@ -54,6 +60,7 @@ class VoiceSession:
         self.executed = []  # 记录执行过的工具（测试/诊断）
         self.last_user_text = ''  # 最近一句用户原话，参数兜底定方向用
         self.tool_seen = False
+        self.confirm_gate = confirm_gate or ConfirmationGate()
 
     async def setup(self):
         """连接并发 session.update，等 session.updated 确认。"""
@@ -70,6 +77,16 @@ class VoiceSession:
     async def send_audio(self, pcm_b64):
         from duck_voice import audio_append
         await self.client.send(audio_append(pcm_b64))
+
+    async def _execute_tool(self, name, args):
+        """工具执行的唯一入口：危险工具先过本地一次性确认票，再交给 executor。"""
+        if name in DANGEROUS_TOOLS and not self.confirm_gate.consume(name):
+            return {'accepted': False, 'needs_confirmation': True, 'reason': denial_reason(name)}
+        try:
+            return await self.executor.execute(name, args)
+        except Exception as error:
+            # 工具执行意外异常也不崩会话：回错误让模型解释。
+            return {'accepted': False, 'reason': f'工具执行异常：{error}'[:200]}
 
     async def _after_tool(self, call_id, name, args, result):
         # 工具执行后统一收尾：回结果（摄像头附当前帧）→分流固定短语/让模型回复。
@@ -103,6 +120,8 @@ class VoiceSession:
             text = ev.get('transcript')
             if isinstance(text, str) and text.strip():
                 self.last_user_text = text.strip()
+                # 每来一句新用户原话：先作废旧确认票；整句严格是「确认卸力/确认关机」才发新票。
+                self.confirm_gate.note_user_text(text)
             return {'action': 'none', 'type': t}
         if t == 'response.created':
             self.tool_seen = False
@@ -119,7 +138,7 @@ class VoiceSession:
                 intent = from_text(self.last_user_text)
                 if intent:
                     name, args = intent
-                    result = await self.executor.execute(name, args)
+                    result = await self._execute_tool(name, args)
                     self.executed.append({'name': name, 'args': args, 'result': result, 'fallback': 'bad-args'})
                     print('[voice_client] 本地兜底执行(参数非法):', name, args, '->', result, flush=True)
                     return await self._after_tool(ev.get('call_id'), name, args, result)
@@ -127,11 +146,7 @@ class VoiceSession:
                 await self.client.send(tool_result_item(ev.get('call_id'), result))
                 await self.client.send({'type': 'response.create'})
                 return {'action': 'model_response', 'result': result}
-            try:
-                result = await self.executor.execute(name, args)
-            except Exception as error:
-                # 工具执行意外异常也不崩会话：回错误让模型解释。
-                result = {'accepted': False, 'reason': f'工具执行异常：{error}'[:200]}
+            result = await self._execute_tool(name, args)
             self.executed.append({'name': name, 'args': args, 'result': result})
             return await self._after_tool(ev.get('call_id'), name, args, result)
         if t == 'response.done':
@@ -140,10 +155,7 @@ class VoiceSession:
                 intent = from_text(self.last_user_text)
                 if intent:
                     name, args = intent
-                    try:
-                        result = await self.executor.execute(name, args)
-                    except Exception as error:
-                        result = {'accepted': False, 'reason': f'工具执行异常：{error}'[:200]}
+                    result = await self._execute_tool(name, args)
                     self.executed.append({'name': name, 'args': args, 'result': result, 'fallback': 'no-tool'})
                     print('[voice_client] 本地兜底执行(模型未调工具):', name, args, '->', result, flush=True)
                     if name == 'duck_sound' and result.get('accepted'):

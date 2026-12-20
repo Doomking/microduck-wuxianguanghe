@@ -142,15 +142,120 @@ class SessionSim(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('robot.move', self.robot.methods())
         await s.client.close()
 
+    async def say(self, session, text):
+        # 喂一句用户原话转写（确认票的来源）。
+        return await session.handle_event({
+            'type': 'conversation.item.input_audio_transcription.completed',
+            'transcript': text})
+
     async def test_relax_fixed_phrase_with_readback(self):
         self.mock.on('input_audio_buffer.append', [tool_call_event('c1', 'duck_relax', {})])
         s = self.make_session()
         await s.setup()
+        await self.say(s, '确认卸力')
         await s.send_audio('AAAA')
         action = await s.handle_event(await s.client.recv())
         self.assertEqual(action['phrase'], '已卸力')
         self.assertIn('robot.relax', self.robot.methods())
         await s.client.close()
+
+    async def test_shutdown_needs_exact_confirm_phrase(self):
+        self.mock.on('input_audio_buffer.append', [tool_call_event('c1', 'duck_shutdown', {})])
+        s = self.make_session()
+        await s.setup()
+        await self.say(s, '鸭鸭，确认关机。')
+        await s.send_audio('AAAA')
+        action = await s.handle_event(await s.client.recv())
+        self.assertEqual(action['phrase'], '即将关机')
+        self.assertIn('robot.shutdown', self.robot.methods())
+        await s.client.close()
+
+    async def test_dangerous_tool_rejected_without_confirmation(self):
+        # 只说「卸力」没说「确认卸力」：模型调了也被本地拒绝，executor 根本不跑。
+        for said in ('卸力', '确认', '好', '确定', '确认一下', '不要卸力', '确认卸力吗'):
+            self.robot = FakeRobot()
+            self.mock.received.clear()
+            s = self.make_session()
+            await s.setup()
+            await self.say(s, said)
+            ev = {'type': 'response.function_call_arguments.done', 'name': 'duck_relax',
+                  'call_id': 'c1', 'arguments': '{}'}
+            action = await s.handle_event(ev)
+            self.assertEqual(action['action'], 'model_response', said)
+            self.assertFalse(action['result']['accepted'], said)
+            self.assertTrue(action['result']['needs_confirmation'], said)
+            self.assertNotIn('robot.relax', self.robot.methods(), said)
+            await s.client.close()
+
+    async def test_shutdown_rejected_when_only_relax_confirmed(self):
+        # 票绑定具体工具：确认了卸力，不能拿去关机。
+        self.mock.on('input_audio_buffer.append', [tool_call_event('c1', 'duck_shutdown', {})])
+        s = self.make_session()
+        await s.setup()
+        await self.say(s, '确认卸力')
+        await s.send_audio('AAAA')
+        action = await s.handle_event(await s.client.recv())
+        self.assertFalse(action['result']['accepted'])
+        self.assertNotIn('robot.shutdown', self.robot.methods())
+        await s.client.close()
+
+    async def test_confirm_ticket_is_single_use(self):
+        s = self.make_session()
+        await s.setup()
+        await self.say(s, '确认卸力')
+        first = await s.handle_event({'type': 'response.function_call_arguments.done',
+                                      'name': 'duck_relax', 'call_id': 'c1', 'arguments': '{}'})
+        self.assertTrue(first['result']['accepted'])
+        second = await s.handle_event({'type': 'response.function_call_arguments.done',
+                                       'name': 'duck_relax', 'call_id': 'c2', 'arguments': '{}'})
+        self.assertFalse(second['result']['accepted'])
+        self.assertEqual(self.robot.methods().count('robot.relax'), 1)
+        await s.client.close()
+
+    async def test_confirm_ticket_cleared_by_next_user_sentence(self):
+        s = self.make_session()
+        await s.setup()
+        await self.say(s, '确认卸力')
+        await self.say(s, '等一下，今天天气怎么样')
+        action = await s.handle_event({'type': 'response.function_call_arguments.done',
+                                       'name': 'duck_relax', 'call_id': 'c1', 'arguments': '{}'})
+        self.assertFalse(action['result']['accepted'])
+        self.assertNotIn('robot.relax', self.robot.methods())
+        await s.client.close()
+
+    async def test_confirm_ticket_expires(self):
+        from voice_confirm import ConfirmationGate
+        clock = [100.0]
+        gate = ConfirmationGate(ttl=20.0, clock=lambda: clock[0])
+        s = self.make_session()
+        s.confirm_gate = gate
+        await s.setup()
+        await self.say(s, '确认卸力')
+        clock[0] = 121.0
+        action = await s.handle_event({'type': 'response.function_call_arguments.done',
+                                       'name': 'duck_relax', 'call_id': 'c1', 'arguments': '{}'})
+        self.assertFalse(action['result']['accepted'])
+        self.assertNotIn('robot.relax', self.robot.methods())
+        await s.client.close()
+
+    async def test_local_fallback_confirms_only_exact_phrase(self):
+        # 模型没调工具，用户说了「确认卸力」→ 本地兜底执行；说「卸力」→ 不执行。
+        s = self.make_session()
+        await s.setup()
+        await self.say(s, '确认卸力')
+        action = await s.handle_event({'type': 'response.done'})
+        self.assertEqual(action['phrase'], '已卸力')
+        self.assertIn('robot.relax', self.robot.methods())
+        await s.client.close()
+
+        self.robot = FakeRobot()
+        s2 = self.make_session()
+        await s2.setup()
+        await self.say(s2, '卸力')
+        action = await s2.handle_event({'type': 'response.done'})
+        self.assertEqual(action['action'], 'none')
+        self.assertNotIn('robot.relax', self.robot.methods())
+        await s2.client.close()
 
 
     async def test_sound_tool_is_silent_once_with_mute_window(self):

@@ -4,6 +4,7 @@
 本地唤醒词门控云会话；空闲超时关会话回唤醒。设计见 docs/端到端语音方案.md。
 """
 import array
+import asyncio
 import base64
 import json
 import math
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import wave
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -31,6 +33,7 @@ from voice_avoid import (AvoidanceReflex, AvoidanceSupervisor, BLIND_MM, CENTER_
 from voice_tof import TOF_SOCK, tof_frames
 from voice_gate import VoiceActivityGate
 from voice_volume import PCM_VOLUME_MAX, VolumeController, mapping
+import voice_battery
 
 CAPTURE_DEV = os.environ.get('ECHO_CAPTURE', 'plughw:CARD=aic3104,DEV=0')
 PLAYBACK_DEV = os.environ.get('ECHO_PLAYBACK', 'plughw:CARD=aic3104,DEV=0')
@@ -135,6 +138,94 @@ class PlaybackDsp:
 def boost_pcm(pcm, gain_db=None, ceiling=PLAY_CEILING, eq=True):
     """单次播放的软件处理；流式回复由 ReplyStream 持有一个 PlaybackDsp 以保留滤波状态。"""
     return PlaybackDsp(gain_db=gain_db, ceiling=ceiling, eq=eq).process(pcm)
+
+
+# 本地预录 WAV（随包发布，不用云端 TTS）。文件与 voice_runtime.py 同目录，安装脚本/更新包白名单同步。
+PHRASE_WAV = {
+    '已卸力': 'phrase_relaxed.wav',
+    '即将关机': 'phrase_shutdown.wav',
+    voice_battery.PHRASE_LOW: 'battery_low_15.wav',
+    voice_battery.PHRASE_CRITICAL: 'battery_critical_10.wav',
+}
+
+
+def phrase_wav_path(phrase, base=None):
+    """短语 key → WAV 路径；没有预录资产的返回 None（调用方回退 chirp 占位）。"""
+    name = PHRASE_WAV.get(phrase)
+    if not name:
+        return None
+    return Path(base or HERE) / name
+
+
+def load_wav_pcm(path):
+    """读 PCM16 单声道 WAV → (裸 PCM 字节, 采样率)。格式不对抛 ValueError（调用方只记日志）。"""
+    with wave.open(str(path), 'rb') as w:
+        if w.getcomptype() != 'NONE':
+            raise ValueError('不是未压缩 PCM')
+        if w.getnchannels() != 1:
+            raise ValueError('不是单声道（%d 声道）' % w.getnchannels())
+        if w.getsampwidth() != 2:
+            raise ValueError('不是 16-bit（%d 字节/样本）' % w.getsampwidth())
+        rate = w.getframerate()
+        if rate <= 0:
+            raise ValueError('采样率非法：%r' % rate)
+        frames = w.readframes(w.getnframes())
+    if not frames:
+        raise ValueError('空音频')
+    return frames, rate
+
+
+PHRASE_PLAY_GRACE_S = 0.3   # 短语播完再静音这么久，防喇叭尾音/混响回录成自激
+
+
+def load_phrase_pcm(phrase, base=None):
+    """短语 key → (PCM16 单声道字节, 采样率)；没有资产/读不出来 → None（只记日志，不抛）。"""
+    path = phrase_wav_path(phrase, base)
+    if path is None:
+        print('[duck-voice] 无预录短语资产:', phrase, flush=True)
+        return None
+    try:
+        return load_wav_pcm(path)
+    except Exception as e:  # 缺文件/格式不对：只记日志，让调用方回退 chirp，不炸 daemon
+        print('[duck-voice] 短语 WAV 读取失败 %s: %s: %s' % (path.name, type(e).__name__, e), flush=True)
+        return None
+
+
+def pcm_seconds(frames, rate):
+    """PCM16 单声道字节时长（秒）。"""
+    return len(frames) / 2.0 / float(rate)
+
+
+async def play_pcm(audio, frames, rate):
+    """不阻塞事件循环地播 PCM16 单声道（放线程）。失败只记日志，返回 True/False。"""
+    try:
+        await asyncio.to_thread(audio.play, frames, rate)
+        return True
+    except Exception as e:
+        print('[duck-voice] 播放失败: %s: %s' % (type(e).__name__, e), flush=True)
+        return False
+
+
+async def announce_phrase(phrase, audio, robot, play_gate, base=None):
+    """播一条本地预录短语 WAV（固定反馈/电量提醒）；播之前先把上行静音窗设好。
+
+    没有资产/读不出来才退回 robot.sound chirp（不静默）。返回是否播了 WAV。
+    play_gate['mute_until']：半双工静音闸门（单调时间），WAV 时长＋收尾 grace。
+    """
+    loaded = load_phrase_pcm(phrase, base)
+    if loaded:
+        frames, rate = loaded
+        dur = pcm_seconds(frames, rate)
+        play_gate['mute_until'] = max(play_gate['mute_until'],
+                                      time.monotonic() + dur + PHRASE_PLAY_GRACE_S)
+        if await play_pcm(audio, frames, rate):
+            return True
+    play_gate['mute_until'] = max(play_gate['mute_until'], time.monotonic() + 0.9)
+    try:
+        await robot.call('robot.sound', {'tag': 'chirp'})
+    except Exception as e:
+        print('[duck-voice] chirp 回退失败: %s: %s' % (type(e).__name__, e), flush=True)
+    return False
 
 
 class AlsaIO:
@@ -555,6 +646,50 @@ def run_daemon(config_path):
     elif gate_mode == 'vad':
         wake = VoiceActivityGate()  # 只判有人声，不识别内容
     tools = tool_schemas()  # 完整工具 schema：模型据此知道上电态可直接站起/启策略/走
+    # 低电量语音提醒：robotd busStatus 的 15 颗舵机电压 → 本地状态机 → 本地 WAV（不调云端 TTS）。
+    # 1 Hz 采样在后台任务里，命中阈值把事件投进队列，由空闲监听/会话循环在空档播。
+    battery = voice_battery.BatteryWatcher()
+    # 队列在 main() 里（事件循环已在跑）创建：Python 3.9 的 asyncio.Queue 构造时绑当前 loop。
+    reminders = None
+    # 上行静音闸门：模型音频/本地短语播放期间静音麦（半双工防自激）。{'mute_until': 单调时间}
+    play_gate = {'mute_until': 0.0}
+
+    def pop_reminder():
+        """取一条排队中的电量提醒（没有 → None）。"""
+        if reminders is None or reminders.empty():
+            return None
+        return reminders.get_nowait()
+
+    async def announce(phrase):
+        """本地预录短语 WAV（固定反馈/电量提醒）；没资产时 announce_phrase 自己退回 chirp。"""
+        return await announce_phrase(phrase, audio, robot, play_gate)
+
+    async def battery_reader():
+        """1 Hz 读 robot.busStatus 的 15 颗电压 → 低电量状态机；到阈值把提醒事件放进队列。"""
+        err = [None]
+        while True:
+            try:
+                if voice_battery.preset_is_bench():
+                    battery.reset()  # Studio 电池型号选了「台架电源」：不算电量，不提醒
+                else:
+                    try:
+                        bus = await robot.call('robot.busStatus', {})
+                    except Exception as e:
+                        bus = None
+                        msg = '%s: %s' % (type(e).__name__, e)
+                        if msg != err[0]:
+                            err[0] = msg
+                            print('[duck-voice] 电量读取失败:', msg, flush=True)
+                    event = battery.tick(time.monotonic(), bus)
+                    if event:
+                        print('[duck-voice] 电量: %s %.1f%% %.2fV' % (
+                            event['level'], event['pct'], event['volts']), flush=True)
+                        reminders.put_nowait(event)
+                    elif err[0] is not None and bus is not None:
+                        err[0] = None
+            except Exception as e:
+                print('[duck-voice] 电量循环异常: %s: %s' % (type(e).__name__, e), flush=True)
+            await asyncio.sleep(1.0)
 
     async def session_once():
         url = config['base_url'].rstrip('/') + ('&' if '?' in config['base_url'] else '?') + 'model=' + config['model']
@@ -576,14 +711,14 @@ def run_daemon(config_path):
         cap_thread = threading.Thread(target=capture_thread, daemon=True)
         cap_thread.start()
         # 半双工回声抑制：播放模型音频/鸭叫期间静音上行，避免鸭子听到自己的喇叭声自激循环。
-        mute_until = 0.0
+        # mute_until 放在 play_gate 里：本地短语（固定反馈/电量提醒）播之前也要设它。
         sound_until = 0.0
         async def pump():
             n = 0; t = time.monotonic()
             while True:
                 mono = await queue.get()
                 now = time.monotonic()
-                if now < mute_until or now < sound_until:  # 播放/叫声中＋收尾 grace：丢弃麦克风帧，不上行
+                if now < play_gate['mute_until'] or now < sound_until:  # 播放/叫声中＋收尾 grace：丢弃麦克风帧，不上行
                     continue
                 await client.send(audio_append(base64.b64encode(mono).decode()))
                 n += len(mono)
@@ -591,9 +726,28 @@ def run_daemon(config_path):
                     print('[duck-voice] sent audio bytes:', n, flush=True); t = time.monotonic()
         stream = ReplyStream()
         pump_task = asyncio.create_task(pump())
+        recv_task = asyncio.create_task(client.recv())
+        model_audio = False  # 模型这轮正在播语音：电量提醒等它说完再插播，不叠在一起
+
+        async def drain_reminders():
+            """会话空档播电量提醒（本地 WAV）；模型正说话/叫声还没完就先不插嘴，下一拍再看。"""
+            while not model_audio and time.monotonic() >= sound_until:
+                event = pop_reminder()
+                if not event:
+                    return
+                print('[duck-voice] 电量提醒: %s %.1f%% %.2fV' % (
+                    event['level'], event['pct'], event['volts']), flush=True)
+                await announce(event['phrase'])
+
         try:
             while time.monotonic() - last < config.get('idle_close_s', 30):
-                ev = await asyncio.wait_for(client.recv(), timeout=config.get('idle_close_s', 30))
+                await drain_reminders()
+                # 不能 wait_for 取消 ws.recv（会弄坏连接）：只用 wait 的超时来轮询提醒/空闲超时。
+                done, _ = await asyncio.wait({recv_task}, timeout=0.25)
+                if recv_task not in done:
+                    continue
+                ev = recv_task.result()
+                recv_task = asyncio.create_task(client.recv())
                 last = time.monotonic()
                 if ev.get('type') != 'response.audio.delta':
                     print('[duck-voice] ev:', ev.get('type'), flush=True)
@@ -605,11 +759,13 @@ def run_daemon(config_path):
                 if ev.get('type') == 'response.function_call_arguments.done':
                     print('[duck-voice] tool:', ev.get('name'), '->', action.get('result'), flush=True)
                 if action.get('action') == 'play_audio':
-                    mute_until = float('inf')  # 开始播放→静音上行，防回声自激
+                    model_audio = True
+                    play_gate['mute_until'] = float('inf')  # 开始播放→静音上行，防回声自激
                     await stream.feed(base64.b64decode(ev.get('delta', '')))
                 elif ev.get('type') == 'error':
                     await stream.abort()
-                    mute_until = time.monotonic() + 0.3
+                    model_audio = False
+                    play_gate['mute_until'] = time.monotonic() + 0.3
                 elif action.get('action') == 'silent_action':
                     # 叫一声/喊叫：只播一次，期间静音上行防回声自激；不触发模型语音。
                     try:
@@ -618,18 +774,20 @@ def run_daemon(config_path):
                         mute_s = 0.6
                     sound_until = max(sound_until, time.monotonic() + max(0.0, mute_s))
                 elif action.get('action') == 'fixed_phrase':
-                    mute_until = time.monotonic() + 0.5
-                    await robot.call('robot.sound', {'tag': 'chirp'})  # 固定短语暂用 chirp 占位（WAV 资产待补）
+                    # 固定短语播本地预录 WAV（已卸力/即将关机…）；没资产/读不出来由 announce 退回 chirp。
+                    await announce(action.get('phrase'))
                 if ev.get('type') == 'response.done':
                     if ev.get('response', {}).get('status') in ('cancelled', 'failed'):
                         await stream.abort()
                     else:
                         await stream.finish()
                     last = time.monotonic()
-                    mute_until = last + 0.3  # 一轮回复结束，留 0.3s 尾音 grace 再恢复上行
+                    model_audio = False
+                    play_gate['mute_until'] = last + 0.3  # 一轮回复结束，留 0.3s 尾音 grace 再恢复上行
         except asyncio.TimeoutError:
             pass
         finally:
+            recv_task.cancel()
             pump_task.cancel()
             await stream.abort()
             capture_stop.set()
@@ -732,18 +890,34 @@ def run_daemon(config_path):
             await asyncio.sleep(0.1)
 
     async def main():
+        nonlocal reminders
+        reminders = asyncio.Queue()
         # 必须持有任务引用：事件循环对 task 只有弱引用，长期 await 在 future 上的
         # 后台任务会被 GC 中途回收（2026-12-09 真机 tof_reader 就在第一次会话启动时
         # 被销毁，避障从此停在「断流→放行」僵尸态，手挡也不会停）。
         bg = [asyncio.create_task(tof_reader()),        # 避障 ToF 订阅
               asyncio.create_task(posture_reader()),    # 避障姿态（地面梯度判据用）
-              asyncio.create_task(avoidance_loop())]    # 避障监督反射
-        assert len(bg) == 3  # 列表本身就是为了持有强引用，main 不死任务就不死
+              asyncio.create_task(avoidance_loop()),    # 避障监督反射
+              asyncio.create_task(battery_reader())]    # 低电量语音提醒（1 Hz）
+        assert len(bg) == 4  # 列表本身就是为了持有强引用，main 不死任务就不死
         while True:
+            event = pop_reminder()   # 空闲先播排队中的电量提醒；播完再听唤醒，免得喇叭声被听成人声
+            if event:
+                print('[duck-voice] 电量提醒: %s %.1f%% %.2fV' % (
+                    event['level'], event['pct'], event['volts']), flush=True)
+                await announce(event['phrase'])
+                continue
             if wake:
                 print('[duck-voice] 等待人声/唤醒 (gate=%s)…' % gate_mode, flush=True)
-                # 唤醒监听放线程，避免阻塞事件循环（避障/ToF 后台任务仍需运行）。
-                if not await asyncio.to_thread(wake.listens_for_speech, audio):
+                # 唤醒监听放线程（不阻塞事件循环，避障/ToF 后台任务照跑），每次只监听 1 秒再回来看一眼
+                # 电量提醒队列。以前靠 stop_capture 打断长监听：若 stop 恰好在 capture_stream 开跑
+                # 之前发生，capture_stream 会把 _stop 重置回 False → 监听永远不返回（vad 门无超时）。
+                heard = False
+                while not heard:
+                    if not reminders.empty():
+                        break
+                    heard = await asyncio.to_thread(wake.listens_for_speech, audio, 1.0)
+                if not heard:
                     continue
             print('[duck-voice] 唤醒， opening session', flush=True)
             try:

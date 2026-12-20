@@ -18,6 +18,10 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('duck_voice.py', r.stdout)
         self.assertIn('voice_arbiter.py', r.stdout)
         self.assertIn('voice_volume.py', r.stdout)
+        # 危险操作确认门＋低电量语音提醒＋本地预录 WAV 都必须随包安装。
+        for name in ('voice_confirm.py', 'voice_battery.py', 'phrase_relaxed.wav',
+                     'phrase_shutdown.wav', 'battery_low_15.wav', 'battery_critical_10.wav'):
+            self.assertIn(name, r.stdout)
         self.assertIn('microduck-voice-arbiter', r.stdout)
         self.assertIn('/opt/duck-voice/', r.stdout)
         self.assertIn('release-wuxianguanghe.pub', r.stdout)
