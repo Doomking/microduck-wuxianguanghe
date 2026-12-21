@@ -475,16 +475,18 @@ class WakeGate:
             from vosk import Model, KaldiRecognizer
             self.rec = KaldiRecognizer(Model(model_path), IN_RATE, wake_grammar(word))
 
-    def listens_for_speech(self, audio, timeout=60):
+    def listens_for_speech(self, audio, timeout=60, should_stop=None):
         # 与 VoiceActivityGate 同名统一；唤醒词在语义上是「特定人声」。
-        return self.listens_for_wake(audio, timeout)
+        return self.listens_for_wake(audio, timeout, should_stop)
 
-    def listens_for_wake(self, audio: AlsaIO, timeout=60):
-        deadline = time.monotonic() + timeout
+    def listens_for_wake(self, audio: AlsaIO, timeout=60, should_stop=None):
+        deadline = time.monotonic() + timeout if timeout else None
         gen = audio.capture_stream()
         try:
             for mono in gen:
-                if time.monotonic() > deadline:
+                if should_stop is not None and should_stop():
+                    return False
+                if deadline is not None and time.monotonic() > deadline:
                     return False
                 # 端点结果与_partial 都查，唤醒词一出现即触发（不必等说完）。
                 if self.rec.AcceptWaveform(mono):
@@ -909,14 +911,13 @@ def run_daemon(config_path):
                 continue
             if wake:
                 print('[duck-voice] 等待人声/唤醒 (gate=%s)…' % gate_mode, flush=True)
-                # 唤醒监听放线程（不阻塞事件循环，避障/ToF 后台任务照跑），每次只监听 1 秒再回来看一眼
-                # 电量提醒队列。以前靠 stop_capture 打断长监听：若 stop 恰好在 capture_stream 开跑
-                # 之前发生，capture_stream 会把 _stop 重置回 False → 监听永远不返回（vad 门无超时）。
-                heard = False
-                while not heard:
-                    if not reminders.empty():
-                        break
-                    heard = await asyncio.to_thread(wake.listens_for_speech, audio, 1.0)
+                # 唤醒监听放线程（不阻塞事件循环，避障/ToF 后台任务照跑），**同一条采集流一直听**。
+                # 不能每秒重开 arecord/gst 管线：重开会把 VAD 噪声基线重置到管线启动首块的响瞬态
+                # （真机实测 RMS 400–1000 → 阈值 1000–2000，正常说话 RMS ~400 永远过不了，语音
+                # 从此不响应，2026-12-23 事故）。电量提醒靠 should_stop 每块（≈128 ms）轮询提醒队列，
+                # 排队就收流去播，播完再来新流重新听（新流头 ~1 s 的瞬态静默可接受）。
+                heard = await asyncio.to_thread(
+                    wake.listens_for_speech, audio, 0, lambda: not reminders.empty())
                 if not heard:
                     continue
             print('[duck-voice] 唤醒， opening session', flush=True)
