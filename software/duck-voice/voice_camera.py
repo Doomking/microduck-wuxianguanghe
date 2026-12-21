@@ -1,4 +1,5 @@
-"""duck-voice 摄像头取帧：经 mediad 信令（WS 8443）启动会话＋HTTP（8080 /frame）取 PNG。
+"""duck-voice 摄像头取帧：经 mediad 信令（WS 8443）启动会话＋HTTP（8080 /frame）取 PNG，
+再用本机 GStreamer（gst-launch-1.0）转成云端实时接口收的 JPEG（data:image/jpeg;base64,…）。
 
 协议复用 Studio camera_capture（welcome→list→startSession→sessionStarted→取帧），
 改用 duck-voice 已有的 websockets，独立于 Studio。按需识别：模型调 duck_camera 时取一帧发云端。
@@ -8,6 +9,8 @@ import asyncio
 import base64
 import http.client
 import json
+import struct
+import subprocess
 import time
 from pathlib import Path
 
@@ -67,79 +70,52 @@ async def capture_frame(signaling_port=8443, frame_port=8080, ws_connect=None):
         data = await asyncio.to_thread(_http_frame, frame_port)
     if len(data) > FRAME_LIMIT or not data.startswith(PNG_HEAD) or not data.endswith(PNG_TAIL):
         raise ValueError('invalid snapshot')
-    data = fit_png(data)  # 缩小到服务端单帧可收（约 <256KB b64）
-    return 'data:image/png;base64,' + base64.b64encode(data).decode('ascii')
+    jpeg = await asyncio.to_thread(to_jpeg, data)  # 实时接口只收 JPEG，整帧压到 ≤190KB
+    return 'data:image/jpeg;base64,' + base64.b64encode(jpeg).decode('ascii')
 
 
-import struct
-import zlib
+# 千问实时接口的图片要求：JPEG，建议 480p/720p，编码前 ≤190KB（base64 后 ≤256KB）。
+JPEG_MAX_BYTES = 190 * 1024
+JPEG_HEAD = b'\xff\xd8'
+JPEG_TAIL = b'\xff\xd9'
+# (目标高度上限, 质量) 阶梯：先 720p，超限再降质量、降到 480p 档。
+JPEG_LADDER = ((1280, 80), (1280, 65), (640, 75), (640, 60))
 
 
-def _chunks(data):
-    """拆 PNG 成 (type, payload) 序列。"""
-    out = []
-    i = 8
-    while i < len(data):
-        length = struct.unpack('>I', data[i:i+4])[0]
-        ctype = data[i+4:i+8]  # bytes，别 decode；下方按 b'IHDR'/b'IDAT' 查找
-        payload = data[i+8:i+8+length]
-        out.append((ctype, payload))
-        i += 12 + length
+def _png_size(png):
+    """PNG IHDR 的 (width, height)。"""
+    return struct.unpack('>II', png[16:24])
+
+
+def _scaled(width, height, height_cap):
+    """按高度上限等比缩放，宽高取偶数（jpeg 4:2:0 要求）。"""
+    if height > height_cap:
+        width = int(round(width * height_cap / height))
+        height = height_cap
+    return max(2, width - width % 2), max(2, height - height % 2)
+
+
+def _gst_jpeg(png, width, height, quality, timeout=10):
+    """本机 GStreamer 把 PNG 转成指定尺寸的 JPEG（板上没有 PIL/ffmpeg，系统自带 gst-launch-1.0）。"""
+    cmd = ['gst-launch-1.0', '-q', 'fdsrc', 'fd=0', '!', 'pngdec', '!', 'videoconvert', '!',
+           'videoscale', '!', f'video/x-raw,width={width},height={height}', '!',
+           'jpegenc', f'quality={quality}', '!', 'fdsink', 'fd=1']
+    proc = subprocess.run(cmd, input=png, capture_output=True, timeout=timeout)
+    out = proc.stdout
+    if proc.returncode != 0 or not out.startswith(JPEG_HEAD) or not out.endswith(JPEG_TAIL):
+        raise RuntimeError('jpeg encode failed: ' + proc.stderr.decode('utf-8', 'replace')[:200])
     return out
 
 
-def _scale_png_half(data):
-    """纯 Python 把 8-bit RGB/灰度 PNG 缩小一半。依赖 zlib 标准库，适合 Linux 无 PIL。"""
-    chunks = _chunks(data)
-    ihdr = dict((t, p) for t, p in chunks)[b'IHDR']
-    width, height, bitdepth, colortype, _, _, interlace = struct.unpack('>IIBBBBB', ihdr)
-    if bitdepth != 8 or colortype not in (2, 6) or interlace != 0:
-        return None  # 非预期格式，调用方保持原图
-    bpp = 4 if colortype == 6 else 3
-    idat = b''.join(p for t, p in chunks if t == b'IDAT')
-    raw = zlib.decompress(idat)
-    stride = width * bpp
-    # 去 PNG 行 filter
-    rows = []
-    prev = bytearray(stride)
-    pos = 0
-    for _ in range(height):
-        f = raw[pos]; pos += 1
-        line = bytearray(raw[pos:pos+stride]); pos += stride
-        for x in range(stride):
-            a = line[x-bpp] if x >= bpp else 0
-            b = prev[x]
-            c = prev[x-bpp] if x >= bpp else 0
-            if f == 1: line[x] = (line[x] + a) & 255
-            elif f == 2: line[x] = (line[x] + b) & 255
-            elif f == 3: line[x] = (line[x] + (a + b)//2) & 255
-            elif f == 4:
-                p = a + b - c; pa = abs(p-a); pb = abs(p-b); pc = abs(p-c)
-                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
-                line[x] = (line[x] + pr) & 255
-        rows.append(line); prev = line
-    nw, nh = width//2, height//2
-    out = bytearray()
-    for y in range(nh):
-        out.append(0)  # filter 0
-        for x in range(nw):
-            for ch in range(bpp):
-                v = (rows[y*2][x*2*bpp+ch] + rows[y*2][x*2*bpp+bpp+ch] +
-                     rows[y*2+1][x*2*bpp+ch] + rows[y*2+1][x*2*bpp+bpp+ch]) // 4
-                out.append(v)
-    def chunk(t, payload):
-        return struct.pack('>I', len(payload)) + t + payload + struct.pack('>I', zlib.crc32(t + payload) & 0xffffffff)
-    return (b'\x89PNG\r\n\x1a\n'
-            + chunk(b'IHDR', struct.pack('>IIBBBBB', nw, nh, 8, colortype, 0, 0, 0))
-            + chunk(b'IDAT', zlib.compress(bytes(out), 9))
-            + chunk(b'IEND', b''))
-
-
-def fit_png(data, max_bytes=180 * 1024):
-    """PNG 太大就反复减半，直到 < max_bytes（服务端 WSS 单帧约 256KB，base64 后约增 1/3）。"""
-    while len(data) > max_bytes:
-        smaller = _scale_png_half(data)
-        if smaller is None or len(smaller) >= len(data):
-            break
-        data = smaller
-    return data
+def to_jpeg(png, max_bytes=JPEG_MAX_BYTES):
+    """PNG → JPEG：按阶梯挑第一张 ≤ max_bytes 的；全超就退回最小那张。"""
+    width, height = _png_size(png)
+    best = None
+    for cap, quality in JPEG_LADDER:
+        w, h = _scaled(width, height, cap)
+        data = _gst_jpeg(png, w, h, quality)
+        if best is None or len(data) < len(best):
+            best = data
+        if len(data) <= max_bytes:
+            return data
+    return best

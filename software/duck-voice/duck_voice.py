@@ -8,6 +8,7 @@
 设计见 docs/端到端语音方案.md。
 """
 import argparse
+import base64
 import json
 import math
 import time
@@ -144,22 +145,23 @@ def audio_append(pcm_b64):
     return {'type': 'input_audio_buffer.append', 'audio': pcm_b64}
 
 
-CAMERA_NOTE = ('这是摄像头刚刚拍到的当前一帧（不是以前的画面）。只根据这一帧回答看到什么；'
-               '认不出具体是谁就直说「一个人/没看清」，不要猜名字，也不要沿用之前画面里的人名。')
+# 摄像头帧走「输入图像缓冲」：Qwen 实时接口只认 input_image_buffer.append（裸 base64），
+# conversation.item.create + input_image 会被拒（Invalid video file）——真机实测。
+# 这个缓冲只收图，提交时还要求音频缓冲非空，所以先塞 0.2s 静音（16kHz PCM16 = 6400 字节）。
+CAMERA_SILENCE_PCM_B64 = base64.b64encode(bytes(6400)).decode('ascii')
 
 
-def image_item(image_data_url):
-    """把摄像头帧作为「当前这一轮」的用户消息送进对话。
+def image_append(image):
+    """把摄像头当前帧塞进输入图像缓冲（input_image_buffer.append）。
 
-    不能用 input_image_buffer.append：那个缓冲是「下一轮」才并进上下文，模型这一轮回答时
-    还看不到新帧，只能拿上一张（上一个人）硬答——真机「把 A 认成 B」的根因。
+    image 可以是 data:image/jpeg;base64,… 或裸 base64，发出前剥掉 data URL 前缀（服务端不收前缀）。
+    缓冲里的帧要等「临时 manual 回合」commit 后才并入本轮上下文，所以必须配合
+    turn_detection=null → 静音 append → image append → input_audio_buffer.commit →
+    等 input_audio_buffer.committed → response.create 的时序（见 voice_client 摄像头回合）。
     """
-    return {'type': 'conversation.item.create', 'item': {
-        'type': 'message', 'role': 'user',
-        'content': [
-            {'type': 'input_text', 'text': CAMERA_NOTE},
-            {'type': 'input_image', 'image_url': image_data_url},
-        ]}}
+    if image.startswith('data:'):
+        image = image.split(',', 1)[1]
+    return {'type': 'input_image_buffer.append', 'image': image}
 
 
 def tool_result_item(call_id, output):

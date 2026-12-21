@@ -206,6 +206,15 @@ async def play_pcm(audio, frames, rate):
         return False
 
 
+def uplink_blocked(play_gate, sound_until, now, camera_pause=False):
+    """上行麦克风这一帧要不要丢弃。
+
+    三种情况：半双工静音窗（模型音频/本地短语播放中＋收尾 grace）、叫声静音窗、
+    摄像头临时 manual 回合（capture_pause：上行缓冲只放那一帧图，别混进真实人声）。
+    """
+    return bool(camera_pause) or now < play_gate['mute_until'] or now < sound_until
+
+
 async def announce_phrase(phrase, audio, robot, play_gate, base=None):
     """播一条本地预录短语 WAV（固定反馈/电量提醒）；播之前先把上行静音窗设好。
 
@@ -727,7 +736,8 @@ def run_daemon(config_path):
             while True:
                 mono = await queue.get()
                 now = time.monotonic()
-                if now < play_gate['mute_until'] or now < sound_until:  # 播放/叫声中＋收尾 grace：丢弃麦克风帧，不上行
+                # 播放/叫声中＋收尾 grace、摄像头 manual 回合：丢弃麦克风帧，不上行
+                if uplink_blocked(play_gate, sound_until, now, vs.capture_pause):
                     continue
                 await client.send(audio_append(base64.b64encode(mono).decode()))
                 n += len(mono)

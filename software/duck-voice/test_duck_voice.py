@@ -77,6 +77,12 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(item['item']['type'], 'function_call_output')
         self.assertEqual(json.loads(item['item']['output']), {'accepted': True})
 
+    def test_image_append_strips_data_url(self):
+        ev = dv.image_append('data:image/jpeg;base64,AAAA')
+        self.assertEqual(ev, {'type': 'input_image_buffer.append', 'image': 'AAAA'})
+        self.assertEqual(dv.image_append('AAAA')['image'], 'AAAA')  # 裸 base64 原样
+        self.assertGreater(len(dv.CAMERA_SILENCE_PCM_B64), 0)
+
     def test_handle_event_tool_and_audio(self):
         s = dv.RealtimeSession({'base_url': 'wss://x', 'model': 'm', 'api_key': 'k'}, [], None, None)
         ev = s.handle_event({'type': 'response.function_call_arguments.done', 'call_id': 'c',

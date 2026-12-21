@@ -11,7 +11,8 @@ import json
 
 import websockets
 
-from duck_voice import session_update, tool_result_item, route_response, image_item
+from duck_voice import (session_update, tool_result_item, route_response, image_append,
+                        audio_append, CAMERA_SILENCE_PCM_B64)
 from motion_intent import from_text
 from voice_confirm import ConfirmationGate, DANGEROUS_TOOLS, denial_reason
 
@@ -61,6 +62,11 @@ class VoiceSession:
         self.last_user_text = ''  # 最近一句用户原话，参数兜底定方向用
         self.tool_seen = False
         self.confirm_gate = confirm_gate or ConfirmationGate()
+        # 摄像头回合：duck_camera 的当前帧不能走 conversation.item.create（服务端拒图），
+        # 要临时切 manual 把帧塞进输入图像缓冲再提交；期间暂停真实麦克风上行。
+        self.capture_pause = False   # True → voice_runtime 的 pump 丢弃麦克风帧
+        self.camera_stage = None     # None→'armed'→'committing'→'responding'
+        self.camera_image = None     # 本轮要送的那一帧（data URL 或裸 base64）
 
     async def setup(self):
         """连接并发 session.update，等 session.updated 确认。"""
@@ -75,8 +81,38 @@ class VoiceSession:
                 raise RuntimeError(f'会话建立失败：{ev.get("error")}')
 
     async def send_audio(self, pcm_b64):
-        from duck_voice import audio_append
         await self.client.send(audio_append(pcm_b64))
+
+    async def _arm_camera_turn(self, image):
+        """duck_camera 拿到当前帧：先记账，等工具调用那一轮 response.done 再真正起回合。
+
+        不在工具调用中途就切 manual/提交：那一轮自己的 response.done 还在路上，
+        容易把它的收尾当成「视觉回复结束」而提前切回 VAD，帧就白送了。
+        """
+        self.camera_image = image
+        self.camera_stage = 'armed'
+        self.capture_pause = True
+
+    async def _start_camera_turn(self):
+        """起摄像头临时 manual 回合：turn_detection=null → 静音 → 当前帧 → commit。
+
+        真机时序：commit 要等服务端 input_audio_buffer.committed 之后才 response.create
+        （提前发会被拒）；提交时音频缓冲非空（所以先塞静音），帧走 input_image_buffer.append。
+        """
+        self.camera_stage = 'committing'
+        update = session_update(self.config, self.tools)
+        update['session']['turn_detection'] = None  # 临时 manual：提交由我们控制
+        await self.client.send(update)
+        await self.client.send(audio_append(CAMERA_SILENCE_PCM_B64))
+        await self.client.send(image_append(self.camera_image))
+        await self.client.send({'type': 'input_audio_buffer.commit'})
+
+    async def _end_camera_turn(self):
+        """摄像头回合收尾：清状态、放开上行麦克风、session.update 切回原来的 VAD 连续对话。"""
+        self.camera_stage = None
+        self.camera_image = None
+        self.capture_pause = False
+        await self.client.send(session_update(self.config, self.tools))
 
     async def _execute_tool(self, name, args):
         """工具执行的唯一入口：危险工具先过本地一次性确认票，再交给 executor。"""
@@ -92,11 +128,10 @@ class VoiceSession:
         # 工具执行后统一收尾：回结果（摄像头附当前帧）→分流固定短语/让模型回复。
         if name == 'duck_camera' and result.get('image'):
             await self.client.send(tool_result_item(call_id, {'accepted': True}))
-            img = result['image']
-            if not img.startswith('data:'):
-                img = 'data:image/jpeg;base64,' + img
-            print('[voice_client] 发送图像(当前帧) conversation.item，b64=%d字节' % len(img), flush=True)
-            await self.client.send(image_item(img))
+            await self._arm_camera_turn(result['image'])
+            print('[voice_client] 摄像头帧就绪，等工具轮结束以 manual 提交，b64=%d字节'
+                  % len(result['image']), flush=True)
+            return {'action': 'camera', 'result': {'accepted': True}}
         else:
             await self.client.send(tool_result_item(call_id, result))
         # 叫一声/喊叫成功后不让模型发声（避免模型语音盖住叫声）；失败才让模型解释。
@@ -149,7 +184,23 @@ class VoiceSession:
             result = await self._execute_tool(name, args)
             self.executed.append({'name': name, 'args': args, 'result': result})
             return await self._after_tool(ev.get('call_id'), name, args, result)
+        if t == 'input_audio_buffer.committed' and self.camera_stage == 'committing':
+            # 帧已进本轮上下文 → 这时才让模型回答（提前 response.create 看不到新帧）。
+            self.camera_stage = 'responding'
+            await self.client.send({'type': 'response.create'})
+            return {'action': 'camera_response'}
         if t == 'response.done':
+            if self.camera_stage == 'armed':
+                # 工具调用那一轮收尾 → 起摄像头 manual 回合。
+                await self._start_camera_turn()
+                return {'action': 'camera_turn'}
+            if self.camera_stage == 'committing':
+                # 摄像头回合已发出、还没 committed：这是旧响应的收尾，别动状态。
+                return {'action': 'none', 'type': t}
+            if self.camera_stage == 'responding':
+                # 视觉回复说完 → 切回 VAD 连续对话（不跑「没调工具就补执行」兜底）。
+                await self._end_camera_turn()
+                return {'action': 'none', 'type': t}
             # 模型整轮说完却没调任何工具 → 本地按用户原话方向补执行（根治「说走了但没走」）。
             if not self.tool_seen:
                 intent = from_text(self.last_user_text)
@@ -170,6 +221,9 @@ class VoiceSession:
             self.play_audio(ev.get('delta'))
             return {'action': 'play_audio'}
         if t == 'error':
+            if self.camera_stage is not None:
+                # 出错也别把会话永久留在 manual（否则麦克风上行一直被暂停）。
+                await self._end_camera_turn()
             return {'action': 'error', 'error': ev.get('error')}
         return {'action': 'none', 'type': t}
 

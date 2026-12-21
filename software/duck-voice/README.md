@@ -30,7 +30,7 @@
 - 叫声与嘴巴：`duck_sound` 每次只响一次（`chirp` 叫一声 / `alarm` 喊一声），成功后后台 `robot.mouth` 通知张合、结束必合嘴，
   不触发模型语音；叫声上行静音窗口防回声自激。音量/叫声/常见口令有 `motion_intent.py` 本地兜底。
 
-**合计 220 项测试，全部本机通过**（`test_voice_session.py` 要绑回环端口，受限沙箱里会报 `PermissionError`，真机/正常开发机可跑）。
+**合计 294 项测试，全部本机通过**（`test_voice_session.py` 要绑回环端口，受限沙箱里会报 `PermissionError`，真机/正常开发机可跑）。
 仿真验「对不对」；真机/真云端验「好不好」。
 
 ## 集成点（阶段 2/3）
@@ -40,7 +40,7 @@
 | 音频采集/播放 | `duck-echo AlsaAudio` | HAT aic3104；输入 16kHz、输出 24kHz 重采样 |
 | 工具执行 | `studio/ai_tools.py` | 受控 schema＋守卫；活跃手柄仲裁（`pad_active`） |
 | 唤醒词 | Vosk small-cn | 本地唤醒门，听到才上云 |
-| 视觉 | mediad 抽帧 | `conversation.item.create`（input_image） |
+| 视觉 | mediad 抽帧＋GStreamer 转 JPEG | 临时 manual 回合：`input_image_buffer.append`（裸 base64，commit 后才 `response.create`） |
 | 固定短语 | 预录 WAV | 复用 duck-echo 播放通路；非运行时 TTS |
 | 避障 | ToF＋NPU | 本地反射，优先级最高；分区与阈值见 `docs/ToF避障分区.md` |
 
