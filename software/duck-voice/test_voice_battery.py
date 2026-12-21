@@ -193,17 +193,19 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(w.state, 'ok')
 
     def test_gap_resets_and_restarts_hold(self):
-        w = self.make()
-        for t in range(0, 21):
-            w.tick(t, bus_of(7.10))          # 已经 20 秒，但还差 10 秒
-        for t in range(21, 36):
-            self.assertIsNone(w.tick(t, None))   # 断流 15 秒 → 清空
+        w = self.make()                                  # 默认 GAP_S = 2 × POLL_S = 600 秒
+        self.assertIsNone(w.tick(0, bus_of(7.10)))       # 候选开始，还差 30 秒确认
+        self.assertEqual(w.pending, 'critical')
+        self.assertIsNone(w.tick(30, None))              # 断一拍（30 秒）不算断流：候选还在
+        self.assertEqual(w.pending, 'critical')
+        self.assertIsNone(w.tick(610, None))             # 断流 610 秒 > 600 → 清空重来
         self.assertEqual(w.state, 'ok')
-        self.assertIsNone(w.tick(36, bus_of(7.10)))     # 重新计 30 秒
-        self.assertIsNone(self.run_for(w, 7.10, 37, 65))
+        self.assertIsNone(w.pending)
+        self.assertIsNone(w.tick(700, bus_of(7.10)))     # 回来重新计 30 秒
         self.assertEqual(w.state, 'ok')
-        ev = self.run_for(w, 7.10, 66, 68)
-        self.assertEqual(w.state, 'critical')
+        ev = w.tick(730, bus_of(7.10))
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev['level'], 'critical')
 
     def test_bad_data_is_quiet_and_counts_as_gap(self):
         w = self.make()
@@ -231,6 +233,58 @@ class WatcherTests(unittest.TestCase):
         self.assertIsNone(w.tick(0, None))
         self.assertIsNone(w.tick(100, None))
         self.assertEqual(w.state, 'ok')
+
+
+class SlowCadenceTests(unittest.TestCase):
+    """稳态 5 分钟一拍（别 1 Hz 读总线）：疑似低电量才 30 秒复查、30 秒确认。"""
+
+    def test_steady_state_wait_is_5min_and_quiet(self):
+        w = vb.BatteryWatcher()
+        self.assertEqual(vb.POLL_S, 300.0)
+        self.assertEqual(vb.CONFIRM_S, 30.0)
+        self.assertEqual(w.next_wait_s(), vb.POLL_S)
+        for t in (0, 300, 600, 900):
+            self.assertIsNone(w.tick(t, bus_of(7.40)))   # 55%：安静
+            self.assertEqual(w.next_wait_s(), vb.POLL_S)
+
+    def test_low_sample_triggers_30s_recheck_then_confirms(self):
+        w = vb.BatteryWatcher()
+        self.assertIsNone(w.tick(0, bus_of(7.40)))
+        self.assertIsNone(w.tick(1200, bus_of(7.20)))    # 12%：只是候选，不立刻报
+        self.assertEqual(w.pending, 'low')
+        self.assertEqual(w.next_wait_s(), vb.CONFIRM_S)
+        ev = w.tick(1230, bus_of(7.20))                  # 30 秒后还低 → 确认并播报
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev['level'], 'low')
+        self.assertEqual(ev['phrase'], vb.PHRASE_LOW)
+        self.assertEqual(w.state, 'low')
+        self.assertEqual(w.next_wait_s(), vb.POLL_S)     # 确认完回到 5 分钟一拍
+        ev2 = w.tick(1530, bus_of(7.20))                 # 下一拍（5 分钟后）冷却也到了 → 再提醒
+        self.assertIsNotNone(ev2)
+        self.assertEqual(ev2['level'], 'low')
+
+    def test_transient_sag_between_polls_does_not_alert(self):
+        w = vb.BatteryWatcher()
+        self.assertIsNone(w.tick(0, bus_of(7.40)))
+        self.assertIsNone(w.tick(300, bus_of(7.20)))     # 走路这拍压降到 12%
+        self.assertEqual(w.pending, 'low')
+        self.assertIsNone(w.tick(330, bus_of(7.80)))     # 30 秒后回到 55% → 不算数
+        self.assertIsNone(w.pending)
+        self.assertEqual(w.state, 'ok')
+        self.assertEqual(w.next_wait_s(), vb.POLL_S)
+
+    def test_critical_escalates_after_30s_recheck(self):
+        w = vb.BatteryWatcher()
+        self.assertIsNone(w.tick(0, bus_of(7.20)))
+        self.assertIsNotNone(w.tick(30, bus_of(7.20)))   # low 确认
+        self.assertEqual(w.state, 'low')
+        self.assertIsNone(w.tick(200, bus_of(7.10)))     # 8%：候选严重；普通还在冷却里
+        self.assertEqual(w.pending, 'critical')
+        self.assertEqual(w.next_wait_s(), vb.CONFIRM_S)
+        ev = w.tick(230, bus_of(7.10))                   # 30 秒后仍 8% → 升级报严重
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev['level'], 'critical')
+        self.assertEqual(w.state, 'critical')
 
 
 if __name__ == '__main__':

@@ -649,7 +649,8 @@ def run_daemon(config_path):
         wake = VoiceActivityGate()  # 只判有人声，不识别内容
     tools = tool_schemas()  # 完整工具 schema：模型据此知道上电态可直接站起/启策略/走
     # 低电量语音提醒：robotd busStatus 的 15 颗舵机电压 → 本地状态机 → 本地 WAV（不调云端 TTS）。
-    # 1 Hz 采样在后台任务里，命中阈值把事件投进队列，由空闲监听/会话循环在空档播。
+    # 后台任务慢拍采样（稳态 5 分钟一拍；读到候选后 30 秒一拍复查），命中阈值把事件投进队列，
+    # 由空闲监听/会话循环在空档播。别改回 1 Hz 常读：每拍要 sync_read 15 颗舵机。
     battery = voice_battery.BatteryWatcher()
     # 队列在 main() 里（事件循环已在跑）创建：Python 3.9 的 asyncio.Queue 构造时绑当前 loop。
     reminders = None
@@ -667,9 +668,14 @@ def run_daemon(config_path):
         return await announce_phrase(phrase, audio, robot, play_gate)
 
     async def battery_reader():
-        """1 Hz 读 robot.busStatus 的 15 颗电压 → 低电量状态机；到阈值把提醒事件放进队列。"""
+        """慢拍读 robot.busStatus 的 15 颗电压 → 低电量状态机；到阈值把提醒事件放进队列。
+
+        稳态 5 分钟一拍（`voice_battery.POLL_S`）；这拍读到低于阈值的候选，就 30 秒一拍复查，
+        连续 30 秒都低才确认播报（防起身/走路瞬间压降误报）。节奏由 `battery.next_wait_s()` 给。
+        """
         err = [None]
         while True:
+            wait = voice_battery.POLL_S
             try:
                 if voice_battery.preset_is_bench():
                     battery.reset()  # Studio 电池型号选了「台架电源」：不算电量，不提醒
@@ -689,9 +695,10 @@ def run_daemon(config_path):
                         reminders.put_nowait(event)
                     elif err[0] is not None and bus is not None:
                         err[0] = None
+                wait = battery.next_wait_s()
             except Exception as e:
                 print('[duck-voice] 电量循环异常: %s: %s' % (type(e).__name__, e), flush=True)
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(wait)
 
     async def session_once():
         url = config['base_url'].rstrip('/') + ('&' if '?' in config['base_url'] else '?') + 'model=' + config['model']
@@ -900,7 +907,7 @@ def run_daemon(config_path):
         bg = [asyncio.create_task(tof_reader()),        # 避障 ToF 订阅
               asyncio.create_task(posture_reader()),    # 避障姿态（地面梯度判据用）
               asyncio.create_task(avoidance_loop()),    # 避障监督反射
-              asyncio.create_task(battery_reader())]    # 低电量语音提醒（1 Hz）
+              asyncio.create_task(battery_reader())]    # 低电量语音提醒（稳态 5 分钟一拍）
         assert len(bg) == 4  # 列表本身就是为了持有强引用，main 不死任务就不死
         while True:
             event = pop_reminder()   # 空闲先播排队中的电量提醒；播完再听唤醒，免得喇叭声被听成人声
