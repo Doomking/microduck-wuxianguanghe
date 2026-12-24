@@ -47,7 +47,7 @@ class SessionSim(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(upd['session']['voice'], 'Tina')
         self.assertTrue(upd['session']['instructions'].startswith('hi'))
         self.assertIn('运动指令硬规则', upd['session']['instructions'])
-        self.assertEqual(upd['session']['turn_detection'], {'type': 'server_vad', 'threshold': 0.0, 'silence_duration_ms': 600})
+        self.assertEqual(upd['session']['turn_detection'], {'type': 'server_vad', 'threshold': 0.1, 'silence_duration_ms': 900})
         await s.client.close()
 
     async def test_motion_tool_fixed_phrase_suppresses_model_audio(self):

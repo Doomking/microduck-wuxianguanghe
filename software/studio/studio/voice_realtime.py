@@ -121,13 +121,15 @@ class VoiceRealtime:
                 raise ValueError()
             ids = set()
             for item in state['connections']:
-                if not isinstance(item, dict) or set(item) != {'id', 'revision'} | FIELDS:
+                if not isinstance(item, dict) or not ({'id', 'revision'} <= set(item) <= {'id', 'revision'} | FIELDS):
                     raise ValueError()
+                # 老版本存下的条目缺后来新增的字段（如 denoise/gate）：按默认值补齐，不静默清空。
+                item.update({k: v for k, v in DEFAULTS.items() if k not in item})
                 if (not isinstance(item['id'], str) or len(item['id']) != 24 or item['id'] in ids
                         or type(item['revision']) is not int or item['revision'] < 1):
                     raise ValueError()
                 ids.add(item['id'])
-                self._fields({k: v for k, v in item.items() if k not in ('id', 'revision')})
+                item.update(self._fields({k: v for k, v in item.items() if k not in ('id', 'revision')}))
             if state['current_id'] is not None and state['current_id'] not in ids:
                 raise ValueError()
             return state

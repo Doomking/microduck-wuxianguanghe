@@ -6,13 +6,14 @@ if (!document.getElementById('vr-settings-css')) {
 // provider 选协议方言：千问预填 / 通用 Realtime 兼容（地址Key模型自由）/ 豆包 RTC。
 const PROVIDERS = [['qwen_omni_realtime', '千问 Qwen-Omni-Realtime'], ['openai_realtime_compatible', '通用 Realtime 兼容（任意服务）'], ['doubao_seeduplex', '豆包 Seeduplex（备选）']];
 const QWEN_WSS = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime';
-const blank = () => ({ name: '', provider: 'qwen_omni_realtime', base_url: QWEN_WSS, model: '', auth_mode: 'bearer',
+const blank = () => ({ id: null, name: '', provider: 'qwen_omni_realtime', base_url: QWEN_WSS, model: '', auth_mode: 'bearer',
   api_key: '', system_prompt: '', voice: 'Tina', mode: 'vad', wake_enabled: true, wake_word: '鸭鸭',
   wake_sensitivity: 0.6, idle_close_s: 30, pad_active_window_s: 1.0, fixed_phrase: true, denoise: 'high', gate: 'vad' });
 // 只取合法配置字段；_public 附带的 key_configured/missing/ready 不能进表单（后端校验会拒）。
 const FIELD_KEYS = ['name','provider','base_url','model','auth_mode','system_prompt','voice','mode',
   'wake_enabled','wake_word','wake_sensitivity','idle_close_s','pad_active_window_s','fixed_phrase','denoise','gate'];
-const draftFrom = c => { const b = blank(); if (c) for (const k of FIELD_KEYS) if (c[k] !== undefined) b[k] = c[k]; b.api_key = ''; return b; };
+// id 必须跟着草稿一起回传：后端凭它更新原条目，不带就是新建（以前每次保存都变成新建）。
+const draftFrom = c => { const b = blank(); if (c) { b.id = c.id; for (const k of FIELD_KEYS) if (c[k] !== undefined) b[k] = c[k]; } b.api_key = ''; return b; };
 
 // 端到端语音配置节：CRUD 走 /api/voice-realtime；密钥留空＝保持原值；保存不联系提供商。
 export function VoiceRealtimeSettings({ api }) {

@@ -105,6 +105,27 @@ class VoiceRealtimeTests(unittest.TestCase):
         with self.assertRaises(VoiceError):
             self.store.private(item['id'], item['revision'] + 1)
 
+    def test_legacy_record_missing_new_fields_uses_defaults(self):
+        # 老 Studio 存的条目没有后来新增的 denoise/gate：读取时按默认值补齐，不静默清空。
+        legacy = {'id': 'a' * 24, 'revision': 1, 'name': '千问实时语音', 'provider': 'qwen_omni_realtime',
+                  'base_url': QWEN_WSS, 'model': 'qwen3.8-omni-flash-realtime', 'auth_mode': 'bearer',
+                  'api_key': 'legacy-secret', 'system_prompt': '', 'voice': 'Tina', 'mode': 'vad',
+                  'wake_enabled': False, 'wake_word': '大嘴鸭', 'wake_sensitivity': 0.6,
+                  'idle_close_s': 30.0, 'pad_active_window_s': 1.0, 'fixed_phrase': True}
+        self.path.write_text(json.dumps({'version': 1, 'generation': 3, 'current_id': 'a' * 24,
+                                         'connections': [legacy]}), encoding='utf-8')
+        view = self.store.view()
+        self.assertEqual(view['current_id'], 'a' * 24)
+        item = view['connections'][0]
+        self.assertEqual((item['denoise'], item['gate']), ('high', 'vad'))
+        self.assertTrue(item['ready'])
+        self.assertEqual(self.store.private('a' * 24, 1)[0]['api_key'], 'legacy-secret')
+        # 未知字段仍算损坏，不静默吞掉。
+        self.path.write_text(json.dumps({'version': 1, 'generation': 3, 'current_id': 'a' * 24,
+                                         'connections': [dict(legacy, surprise=1)]}), encoding='utf-8')
+        with self.assertRaises(VoiceError):
+            self.store.view()
+
     def test_system_prompt_and_wake_word_round_trip(self):
         item = self.save(model='m', system_prompt='你是无限光河的鸭子，简洁友好。', wake_word='光河')
         self.assertEqual(item['system_prompt'], '你是无限光河的鸭子，简洁友好。')

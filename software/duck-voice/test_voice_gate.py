@@ -2,7 +2,7 @@
 import struct
 import unittest
 
-from voice_gate import VoiceActivityGate
+from voice_gate import PCM_BYTES_PER_S, VoiceActivityGate
 
 
 class FakeAudio:
@@ -55,6 +55,21 @@ class GateTests(unittest.TestCase):
         gate = VoiceActivityGate(ratio=3.0, min_rms=120, require=3)
         self.assertTrue(gate.listens_for_speech(audio, 0))
 
+    def test_idle_noise_does_not_drift_threshold_down_to_false_wake(self):
+        # 2026-12-22 真机：旧 floor 用 int(floor*0.995) 每块至少截掉 1，空闲几十秒基线就漏到 1 →
+        # 阈值只剩 min_rms=120，房间噪声毛刺（实测 RMS 峰值 172、p99 121）三连击就误唤醒。
+        # 现在 floor 是浮点且夹在 min_rms/ratio 之上：长时间空闲后噪声毛刺仍不该触发。
+        blocks = [tone(50)] * 400 + [tone(130)] * 3
+        audio = FakeAudio(blocks)
+        gate = VoiceActivityGate()   # 默认 min_rms=150
+        self.assertFalse(gate.listens_for_speech(audio))
+
+    def test_speech_still_detected_after_long_idle(self):
+        blocks = [tone(50)] * 400 + [tone(400)] * 3
+        audio = FakeAudio(blocks)
+        gate = VoiceActivityGate()
+        self.assertTrue(gate.listens_for_speech(audio))
+
     def test_should_stop_interrupts_stream_without_waiting_timeout(self):
         # 长时间监听（timeout=0）要能被 should_stop 每块打断（电量提醒排队时收流去播报）。
         audio = FakeAudio([tone(50)] * 50)
@@ -71,6 +86,52 @@ class GateTests(unittest.TestCase):
         audio = FakeAudio([tone(50)] * 50)
         gate = VoiceActivityGate(ratio=3.0, min_rms=120, require=3)
         self.assertFalse(gate.listens_for_speech(audio, 0.000001))
+        self.assertTrue(audio.closed)
+
+
+
+class HandoffTests(unittest.TestCase):
+    """2026-12-22：唤醒时不能关流，要连同触发前的预录交给会话。
+
+    旧流程听到人声→关流→建云端会话（握手＋session.update＋重开 arecord/降噪 约 3 秒），
+    触发唤醒的那句话已经说完，云端只收到静音 → 回复一次以后再问就不回。
+    """
+
+    def test_wake_keeps_stream_open_and_carries_pre_roll(self):
+        blocks = [tone(40)] * 6 + [tone(2000)] * 3 + [tone(100)] * 4
+        audio = FakeAudio(blocks)
+        gate = VoiceActivityGate(ratio=3.0, min_rms=120, require=3)
+        h = gate.wait_for_speech(audio)
+        self.assertIsNotNone(h)
+        self.assertFalse(audio.closed)            # 流还开着，交给会话接着读
+        self.assertEqual(h.pre[-1], blocks[8])    # 预录最后一块是触发块
+        self.assertEqual(list(h.stream), blocks[9:])  # 会话继续读同一条流
+        self.assertTrue(audio.closed)             # 流自然读完才关
+
+    def test_zero_pre_roll_keeps_no_history(self):
+        blocks = [tone(40)] * 6 + [tone(2000)] * 3 + [tone(100)]
+        audio = FakeAudio(blocks)
+        gate = VoiceActivityGate(ratio=3.0, min_rms=120, require=3, pre_roll_s=0.0)
+        h = gate.wait_for_speech(audio)
+        self.assertIsNotNone(h)
+        self.assertEqual(h.pre, [])
+        h.close()
+        self.assertTrue(audio.closed)             # 放弃交接要关流，别留 arecord 占麦
+
+    def test_pre_roll_only_keeps_recent_seconds(self):
+        blocks = [tone(40)] * 6 + [tone(2000)] * 3
+        audio = FakeAudio(blocks)
+        budget_s = 2 * len(blocks[0]) / float(PCM_BYTES_PER_S)   # 只够 2 块
+        gate = VoiceActivityGate(ratio=3.0, min_rms=120, require=3, pre_roll_s=budget_s)
+        h = gate.wait_for_speech(audio)
+        self.assertIsNotNone(h)
+        self.assertEqual(list(h.pre), blocks[-2:])
+        h.close()
+
+    def test_no_speech_returns_none_and_closes(self):
+        audio = FakeAudio([tone(40)] * 12)
+        gate = VoiceActivityGate(ratio=3.0, min_rms=120, require=3)
+        self.assertIsNone(gate.wait_for_speech(audio))
         self.assertTrue(audio.closed)
 
 

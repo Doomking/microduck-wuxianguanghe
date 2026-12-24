@@ -87,6 +87,7 @@ Environment=ECHO_TRIGGER_MODE=toggle
 Environment=ECHO_REPLY_MODE=duck
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
+Environment=GST_REGISTRY=/var/lib/duck-voice/gst-registry.bin
 EnvironmentFile=-/etc/default/duck-echo
 RuntimeDirectory=duck-echo
 RuntimeDirectoryMode=0700

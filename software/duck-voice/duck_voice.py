@@ -117,8 +117,15 @@ def session_update(config, tools):
                     '否定（「不要卸力」）、引用别人的话（「他说确认关机」），一律不要调用 duck_relax/duck_shutdown，'
                     '只用一句话请用户原话完整说「确认卸力」或「确认关机」。'
                     '后端会二次校验：用户这一句不是完整的「确认卸力/确认关机」时，你调了也会被拒绝。')
-    vision_rule = ('\n【看画面硬规则】duck_camera 每张图都是「当前这一帧」。只描述这一帧；'
-                   '认不出是谁就说「一个人/没看清」，禁止猜名字或引用之前画面里的人。')
+    vision_rule = ('\n【看画面硬规则】只要用户的话是在问眼前/画面/摄像头里有什么、是什么，'
+                   '就必须立即调用 duck_camera 取当前画面再回答，禁止不调工具直接回答。说法不固定，按语义判断，'
+                   '不要等固定说法（下面是举例，不限于此）：「你看到什么」「你看到了什么」「你看见什么」'
+                   '「你现在看到什么」「现在看到了什么」「你前面是什么」「你面前是什么」「前面有什么」'
+                   '「这是什么」「这是什么东西」「我手里是什么」「你认得出这是什么吗」「看看周围」「看看前面」'
+                   '「当前的画面是什么」「现在的画面是什么」「画面里有什么」「你能看到什么」「帮我看看这是什么」。'
+                   '禁止凭对话里之前出现过的画面或之前的描述复述（换东西后再问，旧描述一定不对）。'
+                   'duck_camera 每张图都只是「此刻这一帧」：只描述这一帧，认不出是谁就说「一个人/没看清」，'
+                   '禁止猜名字。')
     voice_rule = ('\n【声音与音量硬规则】用户要求调节音量或静音时必须调用 duck_volume，禁止只口头回复：'
                   '说「音量调到 N/音量 N」→ duck_volume{action:"set",level:N}（0–100）；'
                   '「大声一点/音量调大」→ duck_volume{action:"up"}；「小声一点/音量调小」→ duck_volume{action:"down"}；'
@@ -135,7 +142,7 @@ def session_update(config, tools):
         'tools': tools or [],
         'audio': {'input': {'format': {'type': 'pcm', 'sample_rate': 16000}},
                   'output': {'format': {'type': 'pcm', 'sample_rate': 24000}}},
-        'turn_detection': {'type': 'server_vad', 'threshold': 0.0, 'silence_duration_ms': 600} if mode == 'vad' else None,
+        'turn_detection': {'type': 'server_vad', 'threshold': 0.1, 'silence_duration_ms': 900} if mode == 'vad' else None,
     }
     return {'type': 'session.update', 'session': session}
 

@@ -7,6 +7,7 @@ import array
 import asyncio
 import math
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -465,6 +466,93 @@ class AnnouncePhraseTests(unittest.TestCase):
         with mock.patch.object(vr, 'load_phrase_pcm', return_value=None):
             asyncio.run(vr.announce_phrase('已卸力', audio, robot, gate))
         self.assertGreater(gate['mute_until'], time.monotonic() + 100.0)
+
+
+class FakeCapAudio:
+    """假采集声卡：capture_stream 依次吐给定块，stop_capture 记账。"""
+    def __init__(self, chunks=()):
+        self.chunks = list(chunks)
+        self.stopped = False
+    def capture_stream(self):
+        for c in self.chunks:
+            yield c
+    def stop_capture(self):
+        self.stopped = True
+
+
+class CaptureFeedTests(unittest.IsolatedAsyncioTestCase):
+    """唤醒交接的采集桥（2026-12-22 回复一次后再也不回）：预录先入队，流继续读，不丢话。"""
+
+    async def test_handoff_pre_roll_queued_first_then_live_stream(self):
+        loop = asyncio.get_running_loop()
+        queue = asyncio.Queue()
+        release = threading.Event()
+        closed = []
+
+        def stream():
+            try:
+                yield b'l1'
+                release.wait(2)
+                yield b'l2'
+            finally:
+                closed.append(True)
+
+        handoff = vr.WakeHandoff(stream(), [b'p1', b'p2'])
+        audio = FakeCapAudio()
+        feed = vr.CaptureFeed(audio, queue, loop, handoff=handoff).start()
+        self.assertEqual(await asyncio.wait_for(queue.get(), 2), b'p1')
+        self.assertEqual(await asyncio.wait_for(queue.get(), 2), b'p2')
+        self.assertEqual(await asyncio.wait_for(queue.get(), 2), b'l1')
+        release.set()
+        self.assertEqual(await asyncio.wait_for(queue.get(), 2), b'l2')
+        feed.stop()
+        self.assertEqual(closed, [True])     # 流被关掉（释放 arecord）
+        self.assertTrue(audio.stopped)
+
+    async def test_capture_keeps_filling_while_session_setup_runs(self):
+        # 模拟 session.setup() 的 1–3 秒：还没人取队列，采集线程照样读，块全攒在队列里
+        loop = asyncio.get_running_loop()
+        queue = asyncio.Queue()
+        audio = FakeCapAudio([b'x', b'y', b'z'])
+        feed = vr.CaptureFeed(audio, queue, loop).start()
+        await asyncio.sleep(0.05)
+        self.assertEqual([queue.get_nowait() for _ in range(3)], [b'x', b'y', b'z'])
+        feed.stop()
+        self.assertTrue(audio.stopped)
+
+    def test_wake_handoff_keeps_stream_open_for_rest_of_command(self):
+        # 唤醒词门控也一样：触发后流不关，后面那半句（「鸭鸭，往前走」）继续读得到
+        audio = FakeAudio([b'x', b'y'])
+        gate = vr.WakeGate('鸭鸭', rec=FakeRec([(False, '鸭鸭')]))
+        handoff = gate.wait_for_speech(audio)
+        self.assertIsNotNone(handoff)
+        self.assertFalse(audio.closed)
+        self.assertEqual(list(handoff.stream), [b'y'])
+        self.assertTrue(audio.closed)
+
+    def test_wake_handoff_none_on_timeout_closes_stream(self):
+        audio = FakeAudio([b'x'] * 10)
+        gate = vr.WakeGate('鸭鸭', rec=FakeRec([(False, '别的')]))
+        self.assertIsNone(gate.wait_for_speech(audio, timeout=0))
+        self.assertTrue(audio.closed)
+
+class SessionEndTests(unittest.TestCase):
+    """视觉回合收尾：把回复播完之后关掉整个云端会话、回本地 VAD 重开（旧图不留上下文）。"""
+
+    def test_camera_end_closes_session(self):
+        self.assertTrue(vr.session_ends_after({'action': 'camera_end'}))
+
+    def test_camera_turn_error_closes_session(self):
+        self.assertTrue(vr.session_ends_after({'action': 'error', 'end_session': True}))
+
+    def test_ordinary_actions_keep_session(self):
+        for action in ({'action': 'none'}, {'action': 'play_audio'}, {'action': 'camera_turn'},
+                       {'action': 'camera_response'}, {'action': 'camera_submit'},
+                       {'action': 'error', 'error': {'message': 'x'}},
+                       {'action': 'fixed_phrase', 'phrase': '站好了'},
+                       {'action': 'model_response'}):
+            self.assertFalse(vr.session_ends_after(action), action)
+
 
 if __name__ == '__main__':
     unittest.main()

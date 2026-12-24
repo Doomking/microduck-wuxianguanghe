@@ -31,7 +31,7 @@ from voice_avoid import (AvoidanceReflex, AvoidanceSupervisor, BLIND_MM, CENTER_
                         CONFIRM_FRAMES, CONTRAST_MM, FRONT_CENTER, NEAR_MM,
                         RING_AROUND_FRONT)
 from voice_tof import TOF_SOCK, tof_frames
-from voice_gate import VoiceActivityGate
+from voice_gate import VoiceActivityGate, WakeHandoff
 from voice_volume import PCM_VOLUME_MAX, VolumeController, mapping
 import voice_battery
 
@@ -206,6 +206,15 @@ async def play_pcm(audio, frames, rate):
         return False
 
 
+def session_ends_after(action):
+    """处理完这条动作后是否结束本次云端会话、回本地 VAD 重开。
+
+    摄像头回合：视觉回复播完（camera_end）或回合内出错（end_session）都关会话——
+    同会话里旧图会留在上下文，模型下一问不调 duck_camera 就照旧图复述（真机复读事故）。
+    """
+    return action.get('action') == 'camera_end' or bool(action.get('end_session'))
+
+
 def uplink_blocked(play_gate, sound_until, now, camera_pause=False):
     """上行麦克风这一帧要不要丢弃。
 
@@ -307,6 +316,52 @@ class AlsaIO:
             proc.wait(timeout=30)
         except Exception:
             proc.kill()
+
+
+class CaptureFeed:
+    """把采集流搬进 asyncio 队列：阻塞读放线程，async pump 收帧上行。
+
+    有 handoff（唤醒交接）时用流里还没读完的那条，并把触发前的预录块先按序入队；
+    没有就新起一条采集流。**建会话之前就 start()**：WSS 握手＋session.update 的 1–3 秒里
+    说的语音先攒在队列里，session.updated 之后立刻补发，不丢触发唤醒的那句话。
+    """
+    def __init__(self, audio, queue, loop, handoff=None):
+        self.audio = audio
+        self.queue = queue
+        self.loop = loop
+        self.handoff = handoff
+        self._stop = threading.Event()
+        self._thread = None
+
+    def start(self):
+        if self.handoff is not None:
+            for mono in self.handoff.pre:
+                self.queue.put_nowait(mono)
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return self
+
+    def _run(self):
+        src = self.handoff.stream if self.handoff is not None else self.audio.capture_stream()
+        try:
+            for mono in src:
+                if self._stop.is_set():
+                    break
+                self.loop.call_soon_threadsafe(self.queue.put_nowait, mono)
+        except Exception as e:
+            print('[duck-voice] 采集线程异常: %s: %s' % (type(e).__name__, e), flush=True)
+        finally:
+            try:
+                src.close()
+            except Exception:
+                pass
+
+    def stop(self, timeout=4):
+        """停采集：终止 arecord/降噪→阻塞 read 返回 EOF→采集线程退出，防跨会话泄漏占麦。"""
+        self._stop.set()
+        self.audio.stop_capture()
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
 
 
 class ReplyStream:
@@ -484,29 +539,45 @@ class WakeGate:
             from vosk import Model, KaldiRecognizer
             self.rec = KaldiRecognizer(Model(model_path), IN_RATE, wake_grammar(word))
 
-    def listens_for_speech(self, audio, timeout=60, should_stop=None):
-        # 与 VoiceActivityGate 同名统一；唤醒词在语义上是「特定人声」。
-        return self.listens_for_wake(audio, timeout, should_stop)
+    def wait_for_speech(self, audio: AlsaIO, timeout=60, should_stop=None):
+        """听到唤醒词 → WakeHandoff（采集流保持打开），没听到 → None。
 
-    def listens_for_wake(self, audio: AlsaIO, timeout=60, should_stop=None):
+        与 VoiceActivityGate.wait_for_speech 同名统一（唤醒词在语义上是「特定人声」）。触发时
+        不关流：会话在 WSS 握手期间接着读同一条流，唤醒词后面那半句（「鸭鸭，往前走」的
+        「往前走」）才不会被丢掉。
+        """
         deadline = time.monotonic() + timeout if timeout else None
         gen = audio.capture_stream()
         try:
             for mono in gen:
                 if should_stop is not None and should_stop():
-                    return False
+                    return None
                 if deadline is not None and time.monotonic() > deadline:
-                    return False
+                    return None
                 # 端点结果与_partial 都查，唤醒词一出现即触发（不必等说完）。
                 if self.rec.AcceptWaveform(mono):
                     text = json.loads(self.rec.Result()).get('text', '')
                 else:
                     text = json.loads(self.rec.PartialResult()).get('partial', '')
                 if wake_match(text, self.word):
-                    return True
-            return False
+                    handoff = WakeHandoff(gen)
+                    gen = None
+                    return handoff
+            return None
         finally:
-            gen.close()  # 触发生成器 finally，终止 arecord，避免泄漏占麦
+            if gen is not None:
+                gen.close()  # 没交接成：关流触发 finally，终止 arecord，避免泄漏占麦
+
+    def listens_for_wake(self, audio: AlsaIO, timeout=60, should_stop=None):
+        """旧接口：只返回 True/False（触发即关流）。"""
+        handoff = self.wait_for_speech(audio, timeout, should_stop)
+        if handoff is None:
+            return False
+        handoff.close()
+        return True
+
+    def listens_for_speech(self, audio, timeout=60, should_stop=None):
+        return self.listens_for_wake(audio, timeout, should_stop)
 
 
 def avoidance_params(config=None):
@@ -709,44 +780,56 @@ def run_daemon(config_path):
                 print('[duck-voice] 电量循环异常: %s: %s' % (type(e).__name__, e), flush=True)
             await asyncio.sleep(wait)
 
-    async def session_once():
+    async def session_once(handoff=None):
         url = config['base_url'].rstrip('/') + ('&' if '?' in config['base_url'] else '?') + 'model=' + config['model']
         client = RealtimeClient(url, {'Authorization': 'Bearer ' + config.get('api_key', '')})
         phrases, audios = [], []
         vs = VoiceSession(client, executor, config, audios.append, phrases.append, tools=tools)
-        await vs.setup()
+        # 上行麦克风：采集放线程（阻塞读），经队列喂 async pump，避免占死事件循环饿死 recv。
+        # 唤醒交接（WakeHandoff）在**建会话之前**就开始收：触发唤醒时采集流没关，WSS 握手＋
+        # session.update 的 1–3 秒里继续读同一条流，语音先攒进队列，session.updated 后连同触发前
+        # 的预录一起补发。先关流再起新 arecord/降噪的话，触发唤醒的那句话就丢了（2026-12-22 事故）。
+        queue = asyncio.Queue()
+        feed = CaptureFeed(audio, queue, asyncio.get_running_loop(), handoff=handoff).start()
+        stream = ReplyStream()
+        try:
+            await vs.setup()
+        except BaseException:
+            feed.stop()          # 建会话失败：把 arecord 停掉，别占着麦克风
+            await client.close()
+            raise
         print('[duck-voice] session updated', flush=True)
         last = time.monotonic()
-        # 上行麦克风：采集放线程（阻塞读），经队列喂 async pump，避免占死事件循环饿死 recv。
-        queue = asyncio.Queue()
-        loop = asyncio.get_running_loop()
-        capture_stop = threading.Event()
-        def capture_thread():
-            for mono in audio.capture_stream():
-                if capture_stop.is_set():
-                    break
-                loop.call_soon_threadsafe(queue.put_nowait, mono)
-        cap_thread = threading.Thread(target=capture_thread, daemon=True)
-        cap_thread.start()
         # 半双工回声抑制：播放模型音频/鸭叫期间静音上行，避免鸭子听到自己的喇叭声自激循环。
         # mute_until 放在 play_gate 里：本地短语（固定反馈/电量提醒）播之前也要设它。
         sound_until = 0.0
+        model_audio = False  # 模型这轮正在播语音：电量提醒等它说完再插播，不叠在一起
+
         async def pump():
             n = 0; t = time.monotonic()
+            paused = False
             while True:
                 mono = await queue.get()
                 now = time.monotonic()
                 # 播放/叫声中＋收尾 grace、摄像头 manual 回合：丢弃麦克风帧，不上行
                 if uplink_blocked(play_gate, sound_until, now, vs.capture_pause):
+                    paused = True
                     continue
+                if paused:
+                    # 暂停刚结束：把暂停期间排队采到的旧帧丢掉，恢复后用最新一帧
+                    while True:
+                        try:
+                            mono = queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                    paused = False
                 await client.send(audio_append(base64.b64encode(mono).decode()))
                 n += len(mono)
                 if time.monotonic() - t > 2:
                     print('[duck-voice] sent audio bytes:', n, flush=True); t = time.monotonic()
-        stream = ReplyStream()
+
         pump_task = asyncio.create_task(pump())
         recv_task = asyncio.create_task(client.recv())
-        model_audio = False  # 模型这轮正在播语音：电量提醒等它说完再插播，不叠在一起
 
         async def drain_reminders():
             """会话空档播电量提醒（本地 WAV）；模型正说话/叫声还没完就先不插嘴，下一拍再看。"""
@@ -776,7 +859,8 @@ def run_daemon(config_path):
                     print('[duck-voice] 鸭子答:', ev.get('transcript'), flush=True)
                 action = await vs.handle_event(ev)
                 if ev.get('type') == 'response.function_call_arguments.done':
-                    print('[duck-voice] tool:', ev.get('name'), '->', action.get('result'), flush=True)
+                    detail = '摄像头取帧中（后台）' if action.get('action') == 'camera_pending' else action.get('result')
+                    print('[duck-voice] tool:', ev.get('name'), '->', detail, flush=True)
                 if action.get('action') == 'play_audio':
                     model_audio = True
                     play_gate['mute_until'] = float('inf')  # 开始播放→静音上行，防回声自激
@@ -803,15 +887,25 @@ def run_daemon(config_path):
                     last = time.monotonic()
                     model_audio = False
                     play_gate['mute_until'] = last + 0.3  # 一轮回复结束，留 0.3s 尾音 grace 再恢复上行
+                if session_ends_after(action):
+                    # 视觉回复已播完（或摄像头回合出错）：关掉本次云端会话回本地 VAD。
+                    # 下句重新开会话 → 上下文里没有旧图 → 模型必须重新调 duck_camera 取当前帧。
+                    print('[duck-voice] 结束本次会话，回本地 VAD 等下一句', flush=True)
+                    break
         except asyncio.TimeoutError:
             pass
         finally:
             recv_task.cancel()
             pump_task.cancel()
+            camera_task = getattr(vs, 'camera_task', None)   # 后台取帧任务别带出会话
+            if camera_task is not None:
+                camera_task.cancel()
+                try:
+                    await camera_task
+                except BaseException:   # 取消/连不上都无所谓：会话要关了
+                    pass
             await stream.abort()
-            capture_stop.set()
-            audio.stop_capture()  # 终止 arecord/降噪→采集线程退出，防跨会话泄漏独占麦克风
-            cap_thread.join(timeout=4)
+            feed.stop()  # 终止 arecord/降噪→采集线程退出，防跨会话泄漏独占麦克风
             await client.close()
 
     tof_err = [None]
@@ -926,6 +1020,7 @@ def run_daemon(config_path):
                     event['level'], event['pct'], event['volts']), flush=True)
                 await announce(event['phrase'])
                 continue
+            handoff = None
             if wake:
                 print('[duck-voice] 等待人声/唤醒 (gate=%s)…' % gate_mode, flush=True)
                 # 唤醒监听放线程（不阻塞事件循环，避障/ToF 后台任务照跑），**同一条采集流一直听**。
@@ -933,16 +1028,20 @@ def run_daemon(config_path):
                 # （真机实测 RMS 400–1000 → 阈值 1000–2000，正常说话 RMS ~400 永远过不了，语音
                 # 从此不响应，2026-12-23 事故）。电量提醒靠 should_stop 每块（≈128 ms）轮询提醒队列，
                 # 排队就收流去播，播完再来新流重新听（新流头 ~1 s 的瞬态静默可接受）。
-                heard = await asyncio.to_thread(
-                    wake.listens_for_speech, audio, 0, lambda: not reminders.empty())
-                if not heard:
+                # 听到 → 拿 WakeHandoff（流没关＋触发前预录）交给会话；没听到（被提醒打断）→ 重来。
+                handoff = await asyncio.to_thread(
+                    wake.wait_for_speech, audio, 0, lambda: not reminders.empty())
+                if handoff is None:
                     continue
             print('[duck-voice] 唤醒， opening session', flush=True)
             try:
-                await session_once()
+                await session_once(handoff)
             except Exception as e:
                 print('[duck-voice] session error:', e, flush=True)
                 await asyncio.sleep(2)
+            finally:
+                if handoff is not None:
+                    handoff.close()   # 会话结束/失败：关流兜底，别泄漏 arecord
     asyncio.run(main())
 
 

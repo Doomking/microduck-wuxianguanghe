@@ -58,11 +58,14 @@ class ProtocolTests(unittest.TestCase):
 
     def test_session_update_vad_and_manual(self):
         vad = dv.session_update({'mode': 'vad', 'voice': 'Tina', 'system_prompt': 'hi'}, [{'name': 'duck_stand'}])
-        # VAD 连续对话：服务端断句，threshold/静音时长见 session_update（真机验证可用）。
-        self.assertEqual(vad['session']['turn_detection'], {'type': 'server_vad', 'threshold': 0.0, 'silence_duration_ms': 600})
+        # VAD 连续对话：threshold 0.1＋900ms 静音收句（threshold=0.0 太敏感，真机把一句话切碎成多个 speech_started）。
+        self.assertEqual(vad['session']['turn_detection'], {'type': 'server_vad', 'threshold': 0.1, 'silence_duration_ms': 900})
         self.assertEqual(vad['session']['modalities'], ['text', 'audio'])
         self.assertIn('运动指令硬规则', vad['session']['instructions'])
         self.assertIn('看画面硬规则', vad['session']['instructions'])
+        # 视觉触发不是固定口令：多种问法都要覆盖（用户实测会换着说）。
+        for phrase in ('你看到什么', '你看到了什么', '你前面是什么', '当前的画面是什么', '画面里有什么'):
+            self.assertIn(phrase, vad['session']['instructions'])
         self.assertIn('声音与音量硬规则', vad['session']['instructions'])
         self.assertIn('duck_volume', vad['session']['instructions'])
         self.assertIn('叫一声', vad['session']['instructions'])

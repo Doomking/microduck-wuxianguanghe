@@ -52,6 +52,7 @@ StateDirectoryMode=0700
 Environment=PYTHONUNBUFFERED=1
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=OMP_NUM_THREADS=1
+Environment=GST_REGISTRY=/var/lib/duck-voice/gst-registry.bin
 ExecStart=/usr/bin/python3 /opt/duck-voice/duck_voice.py daemon --config /var/lib/microduck-studio/voice-realtime.json
 Restart=on-failure
 RestartSec=3

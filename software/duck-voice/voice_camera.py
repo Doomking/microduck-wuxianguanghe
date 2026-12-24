@@ -3,7 +3,7 @@
 
 协议复用 Studio camera_capture（welcome→list→startSession→sessionStarted→取帧），
 改用 duck-voice 已有的 websockets，独立于 Studio。按需识别：模型调 duck_camera 时取一帧发云端。
-首次曝光预热约 12s、已活跃约 3s。
+时序：startSession 后轮询 capture.json 等 active，再等约 1.0s 曝光收敛（不再固定 sleep 12s）。
 """
 import asyncio
 import base64
@@ -38,6 +38,27 @@ def _already_active():
         return False
 
 
+# 真机实测（2026-12-22）：startSession 后 0.1–0.24s capture.json 变 active，t+0.77s 首帧偏暗，
+# t+1.83s 画面稳定。固定 sleep 12s 是白等——轮询 active ＋ 等曝光收敛即可。
+ACTIVE_POLL_S = 0.1
+ACTIVE_WAIT_MAX_S = 2.0
+# 离线抓帧对比（2026-12-22，同一场景 mean luma 0..255）：0.5s 111.6（还偏亮/没收敛）、
+# 1.0s 98.7、1.5s 98.2、2.5s 97.3——1.0s 起亮度已与 1.5s 齐平，省 0.5s。
+SETTLE_COLD_S = 1.0   # 冷启动（刚 startSession）：等曝光收敛
+SETTLE_WARM_S = 0.5   # 本来就在出帧（Studio 预览开着）：只留握手余量
+
+
+async def _wait_active(timeout=ACTIVE_WAIT_MAX_S, poll=ACTIVE_POLL_S):
+    """等 mediad 真的在出帧（capture.json active=true）。超时不抛错：直接取帧，取不到会自己报。"""
+    deadline = time.monotonic() + timeout
+    while True:
+        if _already_active():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(poll)
+
+
 async def capture_frame(signaling_port=8443, frame_port=8080, ws_connect=None):
     """取一帧 PNG，返回 data:image/png;base64,… URL。ws_connect 可注入便于测试。"""
     import websockets
@@ -66,7 +87,9 @@ async def capture_frame(signaling_port=8443, frame_port=8080, ws_connect=None):
                 raise ValueError('camera session refused')
         else:
             raise TimeoutError('camera signalling timed out')
-        await asyncio.sleep(3 if active else 12)  # 曝光预热
+        if not active:
+            await _wait_active()  # 等采集真起来（file 里 active=true）
+        await asyncio.sleep(SETTLE_WARM_S if active else SETTLE_COLD_S)  # 曝光收敛
         data = await asyncio.to_thread(_http_frame, frame_port)
     if len(data) > FRAME_LIMIT or not data.startswith(PNG_HEAD) or not data.endswith(PNG_TAIL):
         raise ValueError('invalid snapshot')
@@ -78,8 +101,10 @@ async def capture_frame(signaling_port=8443, frame_port=8080, ws_connect=None):
 JPEG_MAX_BYTES = 190 * 1024
 JPEG_HEAD = b'\xff\xd8'
 JPEG_TAIL = b'\xff\xd9'
-# (目标高度上限, 质量) 阶梯：先 720p，超限再降质量、降到 480p 档。
-JPEG_LADDER = ((1280, 80), (1280, 65), (640, 75), (640, 60))
+# (目标高度上限, 质量) 阶梯：真机转码逐档多一个 gst-launch（每档 ~0.7s），而且 1280 档
+# 永远超 190KB（720x1280 转码还慢），所以直接 480p(360x640) q75 起步——真机实测 ~112KB、
+# 一次到位只要 ~0.25s；真超限再降质量/降档。
+JPEG_LADDER = ((640, 75), (640, 60), (480, 70), (480, 55))
 
 
 def _png_size(png):
