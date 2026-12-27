@@ -110,7 +110,7 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ## 📺 Step-by-step video tutorials
 
-**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 9 episodes published as of 2026-12-18 (QR codes for the recording account are in [Follow me](#follow-me) above):
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 16 episodes published as of 2026-12-26 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
@@ -172,8 +172,50 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 <td nowrap><a href="https://www.bilibili.com/video/BV1VRUYzsEKK/">Bilibili</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1rCUxzUEG9/">10</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1rCUxzUEG9/">Servo zero-position calibration</a>: the critical step after all 15 servos are wired up. Connect the URT-2 debug board, put the duck in the calibration pose, run the calibration on the debug page and finish with a standing test. Once calibrated, the physical duck and the 3D model on screen hold exactly the same pose, and moving the duck makes the model follow. <strong>Calibration turns servo torque on, so hold the duck before switching torque off</strong> — otherwise it drops as soon as it loses support.</td>
+<td nowrap>3:23</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1rCUxzUEG9/">Bilibili</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1JhSczyEhP/">11</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1JhSczyEhP/">Installing the ToF module</a>: preparing and soldering the ToF ranging module. First confirm its orientation on the face structure, check the pin order on both the HAT board and the ToF module, then solder the four leads one by one. The module is a <strong>VL53L5CX</strong>. <strong>The pin order differs between the HAT side and the ToF side, so match each wire against the silkscreen and above all do not swap SDA and SCL</strong>; the INT and LPn pads on the ToF board are left unsoldered in this step.</td>
+<td nowrap>2:24</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1JhSczyEhP/">Bilibili</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1LNUkzSEKa/">12</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1LNUkzSEKa/">Installing the camera</a>: fitting the vision module, which involves the camera, the main board and the FPC ribbon cable, in four steps — checking the orientation of all three, connecting the camera end of the cable, connecting the main-board end, then mounting the camera in the face structure and fixing the board to the back with the USB-A and HDMI ports facing out. <strong>The FPC cable is directional, so verify the contact facing on both connectors</strong> — at the camera end watch the gold contacts and do not fit the black stiffener plate backwards; at the board end insert the cable flat and fully before closing the latch.</td>
+<td nowrap>1:14</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1LNUkzSEKa/">Bilibili</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1HTUDznE6F/">13</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1HTUDznE6F/">Installing the cooling</a>: fitting the cooling system, which covers the thermal pads, the aluminium heatsink and the turbo fan, in four steps — pads on the SoC and memory chips, heatsink base covering the pads with the fins upwards, fan clipped into the heatsink slot and wired to the HAT board, then the HAT board fitted and the fan lead and camera ribbon tidied. <strong>Peel the protective film off both sides of every thermal pad</strong> — the single most commonly missed detail of the build.</td>
+<td nowrap>1:20</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1HTUDznE6F/">Bilibili</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV14NSbzKEeG/">14</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV14NSbzKEeG/">Assembling the main board stack</a>: building the core control unit by stacking the ToF, camera, Radxa Zero 3W main board, cooling and HAT board together, in six steps — fixing the ToF, fixing the camera, fixing the main board, applying the thermal pads and heatsink, fitting the fan and securing the assembly, then aligning the pin header and fixing the HAT board. Where it goes wrong: ToF orientation (up/down and front/back), the protective film on both pads, and <strong>making sure the whole pin header is aligned before the HAT board goes on</strong>. This completes the main board, vision and cooling assembly.</td>
+<td nowrap>2:46</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV14NSbzKEeG/">Bilibili</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1z2SuziECF/">15</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1z2SuziECF/">Assembling the microphones and speaker</a>: giving the duck ears and a mouth — two microphones and a speaker wired to the HAT board, along with the ToF and fan harness. Four steps — check the speaker and microphones and cut off the original plugs, wire the speaker, wire the two microphones, then connect the ToF and fan. <strong>The speaker takes red on the left and black on the right, while the microphones go in the opposite direction</strong>, so mind the polarity on both. The audio components and related harness on the HAT board are now complete.</td>
+<td nowrap>1:48</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1z2SuziECF/">Bilibili</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1LuSEzXEcN/">16</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1LuSEzXEcN/">Connecting the main board to the servos</a>: the last connection on the whole duck, linking the HAT board to the servo bus. Check the servo extension leads, swap the connector housings and refit the three wires in their original order, then connect the HAT board and tidy the internal wiring. <strong>The servo extension plugs used by the debug board and the HAT board are not interchangeable</strong>, so check them carefully before fitting. With this episode the hardware build and all wiring are finished.</td>
+<td nowrap>0:49</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1LuSEzXEcN/">Bilibili</a></td>
+</tr>
+<tr>
 <td nowrap>Next</td>
-<td>Full servo calibration — the build moves into tuning.</td>
+<td>Flashing the SD card image — wiring is done, now get the duck running.</td>
 <td nowrap>TBA</td>
 <td>—</td>
 </tr>

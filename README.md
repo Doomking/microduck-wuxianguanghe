@@ -107,7 +107,7 @@
 
 ## 📺 保姆级视频教程
 
-**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-18 已更新 9 集（录制账号的二维码见上文[关注我](#关注我)）：
+**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-26 已更新 16 集（录制账号的二维码见上文[关注我](#关注我)）：
 
 <table>
 <thead>
@@ -169,8 +169,50 @@
 <td nowrap><a href="https://www.bilibili.com/video/BV1VRUYzsEKK/">B 站</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1rCUxzUEG9/">第 10 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1rCUxzUEG9/">舵机零位校准</a>：15 颗舵机全部接好之后的关键一步——零位校准。连上 URT-2 调试板、摆好校准姿态，进调试页面完成校准，最后做站姿测试；校准成功后实体机器鸭和页面里的 3D 模型姿态完全一致，移动实物模型也会同步跟随。<strong>校准完成后舵机已经开启扭矩，要关扭矩时先扶住机器鸭</strong>，否则突然失去支撑会摔落。</td>
+<td nowrap>3:23</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1rCUxzUEG9/">B 站</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1JhSczyEhP/">第 11 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1JhSczyEhP/">安装 TOF</a>：完成 TOF 测距模块的安装准备和焊接——先确认模块在脸部结构件上的安装方向，再核对 HAT 扩展板与 TOF 两侧的引脚线序，最后逐根焊好四根连接线。模块型号 <strong>VL53L5CX</strong>。<strong>HAT 侧和 TOF 侧的引脚排列并不相同，要对照丝印逐根核对，尤其别把 SDA 和 SCL 接反</strong>；TOF 板上的 INT 和 LPn 两个焊盘本次不用焊。</td>
+<td nowrap>2:24</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1JhSczyEhP/">B 站</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1LNUkzSEKa/">第 12 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1LNUkzSEKa/">安装摄像头</a>：给机器鸭装视觉模组，涉及摄像头、主控板和 FPC 排线三个部件，分四步：确认三者安装方向、接摄像头端排线、接主控板端排线、把摄像头装入脸部结构件并把主控板固定到背面（USB-A 和 HDMI 朝外）。<strong>FPC 排线有正反面，两端接口的触点方向要核对清楚</strong>；摄像头端注意金手指朝向、黑色补强板别装反，主控板端要平直插到底再扣紧卡扣。</td>
+<td nowrap>1:14</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1LNUkzSEKa/">B 站</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1HTUDznE6F/">第 13 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1HTUDznE6F/">安装散热</a>：装散热系统，包括导热垫、铝制散热片和涡轮风扇，分四步：导热垫分别贴在主控芯片和内存芯片上、散热片底板完全覆盖导热垫且鳍片朝上、小风扇固定到散热片卡槽并连接 HAT 板、最后装上 HAT 板整理风扇线和摄像头排线。<strong>导热垫上下两面的保护膜都要撕掉</strong>，这是整个安装里最容易漏掉的细节。</td>
+<td nowrap>1:20</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1HTUDznE6F/">B 站</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV14NSbzKEeG/">第 14 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV14NSbzKEeG/">组装主控</a>：组装核心控制单元，把 TOF、摄像头、Radxa Zero 3W 主控板、散热系统和 HAT 板一层层组合起来，共六步：固定 TOF、固定摄像头、固定主控板、贴导热垫并装散热片、装风扇并固定组件、对齐排针并固定 HAT 板。容易出错的地方：TOF 的上下和前后方向、两块导热垫两面的保护膜、以及<strong>装 HAT 板前务必确认整排排针对齐</strong>，避免错位。这一集做完，主控、视觉感知和散热组件全部整合完成。</td>
+<td nowrap>2:46</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV14NSbzKEeG/">B 站</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1z2SuziECF/">第 15 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1z2SuziECF/">组装麦克风和扬声器</a>：给机器鸭装上“耳朵”和“嘴巴”：两个麦克风和一个扬声器接入 HAT 板，同时完成 TOF 和散热风扇的线束连接。四步——核对扬声器和麦克风并剪掉原装插头剥线、接扬声器、接两只麦克风、再接入 TOF 和风扇线束。<strong>扬声器红线在左、黑线在右；两只麦克风的接线方向与扬声器相反</strong>，正负极别接错。这一集做完，HAT 板上的音频组件和相关线束全部装完。</td>
+<td nowrap>1:48</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1z2SuziECF/">B 站</a></td>
+</tr>
+<tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV1LuSEzXEcN/">第 16 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV1LuSEzXEcN/">组装主控与舵机</a>：整只机器鸭最后一个连线环节：把主控 HAT 板和舵机总线接起来。核对舵机转接线、更换端子外壳并按原来的顺序把三根线重新装好、连接 HAT 板并整理内部线束。<strong>调试板和 HAT 板使用的舵机转接线插头并不通用</strong>，安装前要仔细核对，避免插错。这一集做完，硬件组装和全部接线就此完成。</td>
+<td nowrap>0:49</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV1LuSEzXEcN/">B 站</a></td>
+</tr>
+<tr>
 <td nowrap>下一集</td>
-<td>整机舵机校准——从装配进入调试。</td>
+<td>烧录 SD 卡系统镜像——硬件接线完成，让机器鸭真正跑起来。</td>
 <td nowrap>待更新</td>
 <td>—</td>
 </tr>
