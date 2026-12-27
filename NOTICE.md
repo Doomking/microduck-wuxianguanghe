@@ -6,6 +6,7 @@
 - 2026-12-04：合并上游 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) `master` 至 `f225514`（官方更新跟踪：RL97 合并、Navette 输入记录、0.23.2 准备）。
 - 2026-12-10：合并上游 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) `master` 至 `c7214f4`（含 2026.12.5 / 2026.12.8 发布跟踪：动作广场新增倒立与跳跃、官方 13 个情绪动作说明，装配 BOM 更新至 2026-11-02 版，新增实机演示动图；交流群二维码与保姆级教程链接保留本仓版本）。
 - 2026-12-16：合并上游 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) `master` 至 `fa53d8a`（新增《MicroDuck 安装指导书》PDF、Wii Remote 驱动、Bluetooth Audio/Camera 补丁与上游跟踪文档；交流群、关注我、保姆级视频教程和未设置支持作者保留本仓版本）。
+- 2026-12-27：合并上游 [fanhao375/microduck-replica](https://github.com/fanhao375/microduck-replica) `master` 至 `17bdf1c`（101 个提交：Studio 英文/俄文界面与语言切换、2026.12.9 / 2026.12.20 发布与驱动 control.69 跟踪、Radxa ZERO 3W Wi-Fi 驱动（AIC8800D80 SDIO 5.0）、1104 旧卡更新修复 #74 与 ZERO 3W journald 修复、Radxa Cubie A7Z 社区候选版 RC1 推荐、新增 README.ru.md；交流群、关注我、保姆级视频教程和未设置支持作者保留本仓版本）。
 - 原 Microduck-kissqy 内容（`microduck-hd1910/`、`versions/`、原 `docs/`、`hardware/`、`scripts/` 及根级 kissqy 文档与推送脚本）已自本分支移除；旧提交历史中仍保留这些内容，相应许可不变。
 - 上游同步：`git fetch fanhao375 master && git merge fanhao375/master`（`fanhao375` = https://github.com/fanhao375/microduck-replica.git）。
 - 以下为本分支保留的上游 NOTICE 原文。
@@ -104,6 +105,7 @@ Microduck 是 Pollen Robotics 的商业产品，硬件**部分开源**：
 | `docs/motion-plaza/motions/crouch/files/`、`crouch-leywl.zip` | 深蹲动作模型 `policy.onnx` 及作者的说明、目标角度、评估结果 | [Ley-WL/microduck-rl](https://github.com/Ley-WL/microduck-rl) 的 `models/crouch_hd1910_823g_3000`，提交 `4a4a34a5`，2026-11-24 原样下载；`policy.onnx` 的 SHA-256 与作者公布的一致 | **Apache-2.0**（许可全文和来源记录在同目录） |
 | `software/studio/web/vendor/` | Studio 前端库：Preact、htm 3.1.1、three.js 0.160.0 | 各自官方发布 | Preact、three.js **MIT**，htm **Apache-2.0**（许可证在 `web/vendor/licenses/`） |
 | `software/studio/deps/` | Studio 的 Python 依赖（anyio、click、h11、idna、pyserial、sniffio、starlette、typing_extensions、uvicorn、wsproto） | pypi.org 原版 wheel，版本和校验值见 `deps/VERSIONS.txt` | MIT / BSD-3-Clause / PSF-2.0 等，各包许可证在各自的 `*.dist-info` 里 |
+| 升级包里的「跟随」识别模型（随配套驱动装到 `/opt/robot/detector/{duck,person}/current/`） | duck v3、person v1 两个检测模型（.rknn / .onnx） | Hugging Face `pollen-robotics/microduck-duck-detector`、`pollen-robotics/microduck-person-detector`，按提交固定，来源和 sha256 见 `software/studio/deploy/detector-models-NOTICE.txt` | **AGPL-3.0**（person 是 Ultralytics YOLO11 权重；duck 仓库声明 Apache-2.0，但由 Ultralytics YOLO11n 派生，按 AGPL-3.0 对待）；卡上同目录有 `NOTICE.txt` |
 
 > 文档中引用的上游源码片段（注释、常量、寄存器定义）来自 `pollen-robotics/microduck`，
 > 遵循其 **Apache-2.0** 许可证，引用处均已标注文件路径。

@@ -34,11 +34,11 @@ import tomllib
 from collections import deque
 
 from . import helper as helper_api
-from .estop import STARTING_PHASES, relaxed, torque_off
+from .estop import STARTING_PHASES, WII_ADAPTERS, relaxed, torque_off, wii_adapter
 from .pad_combo import Refused
 from .motion_studio import MotionStudio, _digest
 from .pad_diaglog import PadDiagLog
-from .pad_mapping import MappingClient, MappingError, PadMapping
+from .pad_mapping import MappingClient, MappingError, PadMapping, select_input
 from .pad_drive import (DRIVING, FAST_WORKERS, MAX_V, MAX_W, RELAX_CLEAR_DELAY_S, RELAX_GUARD_S,  # noqa: F401 —— MAX_V / MAX_W 给别处 import
                         DriveMixin, parse_speed_limits)
 from .rpc import LINE_LIMIT, RpcError, Timeout, Unreachable, parse_addr
@@ -189,11 +189,15 @@ def same_pad(a, b):
 def pad_kind(name, vendor=None):
     """xbox / ps / switch / generic：决定页面画哪种外形、键名写什么。"""
     n = (name or "").lower()
+    # 蓝牙名不能区分 Wii 适配器版本。只有旁路和映射都确认后，页面才能提示实体急停键。
+    if any(k in n for k in ("rvl-cnt", "wii remote", "wiimote")):
+        return "generic"
     if vendor == 0x045E or "xbox" in n:
         return "xbox"
     if vendor == 0x054C or any(k in n for k in ("dualsense", "dualshock", "playstation")) or n.strip() == "wireless controller":
         return "ps"
-    if vendor == 0x057E or any(k in n for k in ("pro controller", "joy-con", "nintendo", "switch")):
+    # Nintendo 名称和厂商号 0x057E 同样用于 Wii，不能据此把 − 标为 Select。
+    if any(k in n for k in ("pro controller", "joy-con", "switch")):
         return "switch"
     return "generic"
 
@@ -418,6 +422,8 @@ class PadOps(DriveMixin):
         self.battery_shutdown = None         # robotd 的 [safety] battery_empty_shutdown：手柄页低电文案照它说（任务 1 附）
         self._attach_said = None             # 旁路 attached 只在换了设备时记一行（审查 O16：滚出去 6 秒再滚回来就是一行）
         self._pad_config = robotd_toml       # padd 读 [netpad]、[pad_imu_head_control] 的文件：padd.service 的 --config（_refresh_files）
+        self._follow_cfg = None              # 那份配置里 [follow] enabled（跟随开关的真实状态；主程序 robotd 读的是同一份）
+        self._chorale_cfg = None             # 那份配置里 [chorale] accept（允许合唱；主程序只在启动时读，改了要重启鸭子）
         self._drive_init(state_dir)
         # 手柄断开 / 连不上时留现场（pad_diaglog.py）：只记录，不改手柄的任何行为
         self.padlog = PadDiagLog(log, state_dir, helper=self.helper, clock=clock,
@@ -573,6 +579,12 @@ class PadOps(DriveMixin):
             return self._bind_op(args, conn, by)
         if op in ("laser_track", "autonomous"):
             return self._mode_toggle_cmd(op, conn, by, target=args.get("on"))
+        if op == "follow":
+            return self._follow_cmd(conn, by, target=args.get("on"))
+        if op == "chorale":
+            return self._chorale_cmd(conn, by, target=args.get("on"))
+        if op == "chorale_accept":
+            return self._chorale_accept_cmd(conn, by, target=args.get("on"))
         if op == "reboot":
             return self._reboot(args, conn, by)
         if op == "drive_mode":
@@ -628,8 +640,11 @@ class PadOps(DriveMixin):
             live = self.live.view(now)
             live.update(state=self.tap_state if self._tap_on else "off", why=self.tap_why)
             mapping = self.mapping.snapshot(conn)
+            binding = self._estop_input(status, mapping)
+            if (live.get("device") or {}).get("name") in WII_ADAPTERS:
+                live.update(mapping_unknown=binding is None, mapping_custom=bool(binding))
             mapped = mapping.get('mapped')
-            if (mapping.get('available') and mapping.get('profile') and mapped
+            if (binding and mapping.get('available') and mapping.get('profile') and mapped
                     and (mapping.get('device') or {}).get('node') == (live.get('device') or {}).get('node')):
                 live.update(buttons=mapped['buttons'], axes=mapped['axes'], mapping_custom=True)
                 if live.get('device'):
@@ -660,7 +675,7 @@ class PadOps(DriveMixin):
                        "keys": [] if ks is None or ks.get("end") else sorted(ks["held"]),
                        "inputs": self._inputs, "pad_imu_head": self._imu_head, "pad_imu_head_why": self._imu_head_why,
                        "latch": {k: v is not None for k, v in self._latch.items()}}
-            return {"t": "pad", "status": status, "estop": self._estop_checks(now, status), "live": live,
+            return {"t": "pad", "status": status, "estop": self._estop_checks(now, status, binding), "live": live,
                     "wizard": wiz, "estop_test": test, "virtual": virtual, "motion": self._motion_view(now),
                     "motion_studio": self.motion_studio.snapshot(conn, now),
                     "audio": self.audio.snapshot() if self.audio is not None else {"available":False,"why":"语音服务尚未配置"},
@@ -704,7 +719,9 @@ class PadOps(DriveMixin):
         """只要「急停有效」这一个结论（总览 state.py 将来调它，不用每帧算完整 snapshot：审查 23）。"""
         now = self.clock()
         with self._lk:
-            return self._estop_checks(now, self._status_view(now))["ok"]
+            status = self._status_view(now)
+            binding = self._estop_input(status, self.mapping.snapshot())
+            return self._estop_checks(now, status, binding)["ok"]
 
     def onboard_view(self):
         """总览上手清单第 3、4 步要的（onboard.py 每 0.5 秒调）：跟手柄快照同一份 status / estop（总览重排审查 O7），
@@ -714,8 +731,10 @@ class PadOps(DriveMixin):
             status = self._status_view(now)
             attached = self._tap_on and self.tap_state == "attached"
             dev = dict(self.live.device or {}) if attached else None
-            es = self._estop_checks(now, status)
+            binding = self._estop_input(status, self.mapping.snapshot())
+            es = self._estop_checks(now, status, binding)
         return {"known": status["known"], "error": status["error"], "pads": status["pads"], "active": status["active"],
+                "select_input": binding,
                 "attached": attached, "device": {"name": (dev or {}).get("name"), "unique": (dev or {}).get("unique")} if dev else None,
                 "estop": {"state": es["state"], "checks": es["checks"]}}
 
@@ -723,17 +742,23 @@ class PadOps(DriveMixin):
         """测急停过了：把「是哪只手柄、哪个版本的主程序测的」交给上手清单（审查 O6：换了手柄、主程序升级都要再测）。
         测急停线程里、不拿锁时调；钩子出错只记日志。"""
         hook = getattr(self, "on_estop_passed", None)
-        if hook is None:
-            return
         now = self.clock()
         with self._lk:
             status = self._status_view(now)
+            binding = self._estop_input(status, self.mapping.snapshot())
+            if hook is None or binding is None or self.test.get("state") != "passed":
+                return
             a = status["active"] or {}
             dev = self.live.device or {}
             mac = a.get("mac") or (dev.get("unique") if self.tap_state == "attached" else None)
             name = a.get("name") or dev.get("name")
             bus = (self._robot or {}).get("bus") if isinstance((self._robot or {}).get("bus"), dict) else {}
             rec = {"ms": self.test.get("ms"), "mac": mac, "name": name, "build": bus.get("build")}
+            adapter = wii_adapter(dev, mac) if self.tap_state == "attached" else None
+            if adapter:
+                rec["adapter"] = adapter
+            if binding:
+                rec["select_input"] = binding
         try:
             hook(rec)
         except Exception as e:  # noqa: BLE001
@@ -807,12 +832,17 @@ class PadOps(DriveMixin):
         path = cfg or self.robotd_toml
         imu_head, imu_why = None, None
         config_text = None
+        follow = chorale = None
         try:
             config_text = self.read_text(path)
             data = tomllib.loads(config_text)
             netpad, why = bool((data.get("netpad") or {}).get("enabled", False)), None
             ih = data.get("pad_imu_head_control") or {}
             imu_head = bool(ih.get("enabled", False)) if isinstance(ih, dict) else None
+            fo = data.get("follow")
+            follow = (fo.get("enabled") is True) if isinstance(fo, dict) else (False if fo is None else None)
+            ch = data.get("chorale")
+            chorale = (ch.get("accept") is True) if isinstance(ch, dict) else (False if ch is None else None)
         except FileNotFoundError:
             # 文件不在：robotd 全用默认，[netpad] 默认关（〔UDP〕robotd-params lib.rs:107-121）；
             # [pad_imu_head_control] 默认关（fork robotd-params lib.rs:140-155）
@@ -828,6 +858,8 @@ class PadOps(DriveMixin):
             self._netpad, self._netpad_why, self._limits = netpad, why, limits
             self._inputs, self._pad_config = inputs, path
             self._imu_head, self._imu_head_why = imu_head, imu_why
+            self._follow_cfg = follow
+            self._chorale_cfg = chorale
             self._motion_config_digest = _digest({"padd": texts, "path": path, "config": config_text})
 
     def _files_loop(self):
@@ -856,7 +888,25 @@ class PadOps(DriveMixin):
             return None, f"主程序在 {bus.get('mode')} 模式"
         return True, None
 
-    def _estop_checks(self, now, status):
+    def _estop_input(self, status, mapping):
+        """Under _lk, bind the torque test to the device and raw input that produced it."""
+        dev = self.live.device or {}
+        wii = dev.get("name") in WII_ADAPTERS
+        mac = (status["active"] or {}).get("mac") or dev.get("unique")
+        if wii and (not self._tap_on or self.tap_state != "attached" or not wii_adapter(dev, mac)):
+            binding = None
+        elif not dev or (not wii and not mapping.get("profile")):
+            binding = ""
+        elif self.mapping.client is None and "profile" not in mapping:
+            binding = ""  # No mapping backend configured.
+        else:
+            binding = select_input(mapping, dev)
+        if (binding is None or self.test.get("_select_input", binding) != binding) and self.test.get("state") != "idle":
+            self.test = {"state": "idle"}
+            self._test_evt.set()
+        return binding
+
+    def _estop_checks(self, now, status, binding):
         """「急停有效」四条（方案 v3.1 §3）：手柄连着、padd 在跑、主程序在跑、没开 netpad。
         旁路开着时多看一条：padd 真的打开了这个手柄（连着但没输入设备的情况，pair-a-gamepad.md:184-189）。
         configd 读不到、但旁路看到 attached：用旁路当证据（它比 configd 还直接：审查 16）。
@@ -864,6 +914,9 @@ class PadOps(DriveMixin):
         checks = []
         tap_ok = self._tap_on and self.tap_state == "attached"
         dev = (self.live.device or {}).get("name") if tap_ok else None
+        if binding is None:
+            checks.append({"key": "select_input", "label": "核对手柄和 Select 映射", "ok": False,
+                           "why": "手柄身份或映射无法确认，请重新连接并核对 Select"})
         if not status["known"]:
             if tap_ok:
                 checks.append({"key": "pad", "label": "手柄连着", "ok": True,
@@ -1106,6 +1159,14 @@ class PadOps(DriveMixin):
         now = self.clock()
         kind = rep.get("report")
         with self._lk:
+            if kind in ("attached", "detached"):
+                # A replacement adapter can reuse the same Bluetooth address but change Select.
+                old = self.live.device or {}
+                new = (rep.get("device") or {}) if kind == "attached" else {}
+                if (old.get("name") in WII_ADAPTERS or new.get("name") in WII_ADAPTERS) and (
+                        old.get("name"), old.get("unique")) != (new.get("name"), new.get("unique")):
+                    self.test = {"state": "idle"}
+                    self._test_evt.set()
             if kind == "attached":
                 self.live.attach(rep.get("device"), now)
                 self.tap_state, self.tap_why = "attached", None
@@ -1117,6 +1178,8 @@ class PadOps(DriveMixin):
             elif kind == "frame":
                 sel = self.live.frame(rep, now)
                 mapping = self.mapping.snapshot()
+                if self.test.get("state") != "idle":
+                    self._estop_input(self._status_view(now), mapping)
                 bind = ((mapping.get('profile') or {}).get('bindings') or {}).get('select')
                 if bind and (mapping.get('device') or {}).get('node') == (self.live.device or {}).get('node'):
                     sel = None
@@ -1959,7 +2022,9 @@ class PadOps(DriveMixin):
                 raise Refused("正在配对：配完再测")
             if self.test.get("state") not in FINAL:
                 raise Refused("已经在测了")
-            checks = self._estop_checks(now, self._status_view(now))
+            status = self._status_view(now)
+            binding = self._estop_input(status, self.mapping.snapshot())
+            checks = self._estop_checks(now, status, binding)
             bad = next((c for c in checks["checks"] if c["ok"] is not True and c["key"] in ("pad", "padd", "robotd")), None)
             if bad or not checks["ok"]:
                 c = bad or next(c for c in checks["checks"] if c["ok"] is not True)
@@ -1968,6 +2033,7 @@ class PadOps(DriveMixin):
                 raise Refused("读不到手柄按键（padd 旁路）：要先在这页看到手柄图跟着你按的键动")
             token = object()
             self.test = {"state": "need_torque", "started": now, "why": None, "fix": None, "ms": None,
+                         "_select_input": binding,
                          "held_long": False, "failed_at": None, "_token": token, "_phase_at": now,
                          "_presses0": self._relax_presses, "_noted0": self._relax_noted, "_pressed_at": None, "_released_at": None,
                          "_on_while_pressed": None, "_press_err": None}
@@ -2053,7 +2119,7 @@ class PadOps(DriveMixin):
             elif st == "armed":
                 if now - t["_phase_at"] > w["press"]:
                     self._test_fail(token, "press", f"{w['press']:g} 秒没看到 Select 按下",
-                                    "按的是 Select 吗？Xbox 是「视图」键，Switch 是 −，PS 是 Create。按下时图上那颗键会变红")
+                                    "核对手柄和 Select 映射")
                     return
                 asked, bus, err, _ = self._probe_bus()
                 with self._lk:
@@ -2092,7 +2158,8 @@ class PadOps(DriveMixin):
                     else:
                         self._test_fail(token, "pressed_unknown",
                                         f"按着 Select 的时候没读到扭矩（{t['_press_err'] or '按得太快，没来得及问'}）：这次不算",
-                                        "再测一次：按下停半秒左右再松（别超过 1.5 秒）")
+                                        "再测一次：短按一下就松开" if (self.live.device or {}).get("name") in WII_ADAPTERS
+                                        else "再测一次：按下停半秒左右再松（别超过 1.5 秒）")
                     return
                 if now - released_at > w["readback"]:
                     self._test_fail(token, "readback", f"松开 Select {w['readback']:g} 秒了，回读扭矩还没关",
@@ -2101,6 +2168,8 @@ class PadOps(DriveMixin):
                 asked, bus, err, got = self._probe_bus()
                 if bus is not None and asked >= released_at and relaxed(bus) is True:
                     with self._lk:
+                        # The mapping or the active Bluetooth device can change during readback.
+                        self._estop_input(self._status_view(self.clock()), self.mapping.snapshot())
                         if self.test is not t or t["state"] != "released":
                             return
                         relax_pressed = (self._relax_presses is not None and p0 is not None and self._relax_presses > p0) \
@@ -2143,7 +2212,8 @@ def robot_view(rd, posture=None):
             "policies_at": rd.policies.at,
             "policies": pol if isinstance(pol, dict) else None, "applied": applied, "battery_pct": batt,
             "estop_active": rd.estop.active, "estop_presses": rd.estop.press_count, "paused": rd.paused,
-            "pad_status": rd.pad.value, "pad_status_at": rd.pad.at, "pad_status_error": rd.pad.error}
+            "pad_status": rd.pad.value, "pad_status_at": rd.pad.at, "pad_status_error": rd.pad.error,
+            "do_names": getattr(getattr(rd, "do_names", None), "value", None)}   # 官方情绪认没认到（emotions.py）
 
 
 def _mask_mac(mac):

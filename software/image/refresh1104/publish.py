@@ -1,5 +1,6 @@
 """Maintain the fixed public 1104 image download using the authenticated GitHub CLI."""
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -19,14 +20,24 @@ SIDECAR = IMAGE + ".sha256"
 BUILD = "1104-build.json"
 SUMS = "SHA256SUMS.txt"
 NAMES = (IMAGE, SIDECAR, BUILD, SUMS)
+SDIO_FILES = {f"usr/lib/modules/6.1.115-vendor-rk35xx/updates/dkms/aic8800_{m}_sdio.ko"
+              for m in ("bsp", "btlpm", "fdrv")}
+SDIO_FILES.add("usr/lib/firmware/aic8800_fw/SDIO/aic8800D80/fmacfw_8800d80_u02.bin")
 BASE = "factory-1104-source.xz"
 BASE_HASH = "f9970ec551bcddbeeae9748b0ce38f36450fa1497618c07920723849f975aa78"
 PREP_HASH = "41c5988ea4f711b106743b9538ff6fea221841aae06105ade00853c194279f07"
+HEALTH_HASH = "c818c91380c81f4a1abb2c8c03c49eb09a561af21b86ffffedf73a97a43d528f"
+PENDING_SOURCE = "**源码待公开**"
 VERSION = r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}"
 MARKER = re.compile(r"<!-- refresh1104 version=(" + VERSION + r") package=([a-f0-9]{64}) sums=([a-f0-9]{64}) -->")
 OBSOLETE = {"README.txt", "update-summary.txt", "runtime-provenance.json", "validation-report.json",
             "microduck-replica-20261104-manifest.txt", "microduck-replica-20261104-verification.json",
             "microduck-replica-20261104-software-components.json"}
+CONTROLLER_PINS = {
+    "ROBOTD_BUILD": "replica-0232-feetech-control.69",
+    **dict.fromkeys(("ROBOTD_SOURCE", "PADD_SOURCE", "MEDIAD_SOURCE"), "79e1cb804a18683d3c34d9648b591c65b9d5aa72"),
+    **dict.fromkeys(("AUTOD_SOURCE", "MAPD_SOURCE", "TOFD_SOURCE", "BTD_SOURCE"), "7eb719bde9520b80b6d58bcd35ba103717db5986"),
+}
 
 
 def require(condition, message):
@@ -129,16 +140,21 @@ def verify(out, version, package):
     record = json.loads((out / BUILD).read_bytes())
     fields = {"schema": 1, "base_version": "1104", "software_version": version, "base_sha256": BASE_HASH,
               "package_sha256": package, "prepare_sha256": PREP_HASH, "image_sha256": digests[IMAGE],
+              "updater_health_sha256": HEALTH_HASH,
               "image_bytes": (out / IMAGE).stat().st_size, "hardware_boot_verified": False,
               "compressed_image_readback": True, "ext4_checked": True, "arm_studio_http": True,
               "stale_browser_revalidation": True}
     for name, value in fields.items():
         require(record.get(name) == value and type(record[name]) is type(value), f"Build record mismatch: {name}")
     require(re.fullmatch(r"[0-9a-f]{40}", record.get("source_revision", "")), "Invalid software source revision")
+    sdio = record.get("radxa_sdio_sha256")
+    require(isinstance(sdio, dict) and set(sdio) == SDIO_FILES
+            and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in sdio.values()),
+            "Invalid Radxa SDIO readback record")
     count = record.get("verified_runtime_files")
     require(type(count) is int and count > 0, "Invalid verified runtime file count")
     require((out / SIDECAR).read_text("ascii").split() == [digests[IMAGE], IMAGE], "Image SHA-256 sidecar mismatch")
-    return digests
+    return digests, record["source_revision"]
 
 
 def marker_and_floor(release, assets, version, package):
@@ -150,6 +166,9 @@ def marker_and_floor(release, assets, version, package):
             data = gh("api", "--hostname", "github.com", "-H", "Accept: application/octet-stream", f"{API}/assets/{asset['id']}")
             require(hashlib.sha256(data).hexdigest() == asset_hash(asset), "Remote build record digest mismatch")
             record = json.loads(data)
+            if name == BUILD and record["software_version"] == version:
+                require(record.get("updater_health_sha256") == HEALTH_HASH,
+                        "Review the published 1104 updater_health_sha256 before replacing this version")
             installed.append((record["software_version"], record["package_sha256"]))
     for old, old_package in installed:
         require(version_key(version) >= version_key(old), f"Refusing to roll factory software back from {old} to {version}")
@@ -171,16 +190,55 @@ def cleanup(assets):
             api(f"{API}/assets/{item['id']}", "DELETE")
 
 
-def release_notes(version, package, image_hash, sums_hash):
+def controller_bundle(revision):
+    # The software package and image workflow can come from different commits.
+    path = f"repos/{REPO}/contents/software/studio/deploy/controller_bundle.py?ref={revision}"
+    try:
+        return gh("api", "--hostname", "github.com", "-H", "Accept: application/vnd.github.raw+json", path)
+    except (OSError, subprocess.CalledProcessError):
+        return b""
+
+
+def controller_notes(bundle):
+    # Read only literal pins. Never import software from the release into the write-enabled job.
+    try:
+        tree = ast.parse(bundle.decode("utf-8"))
+    except (SyntaxError, UnicodeDecodeError, RecursionError):
+        return PENDING_SOURCE
+    # Require exactly one direct module-level assignment per reviewed pin.
+    targets = {node for node in ast.walk(tree)
+               if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+               and node.id != "PENDING_SOURCE" and (node.id.endswith("_SOURCE") or node.id == "ROBOTD_BUILD")}
+    pins = {node.targets[0].id: node.value.value for node in tree.body
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and node.targets[0] in targets
+            and isinstance(node.value, ast.Constant)}
+    if len(pins) != len(targets) or pins != CONTROLLER_PINS:
+        return PENDING_SOURCE
+    repo = "https://github.com/fanhao375/microduck"
+    return f"""[Rust 构建说明]({repo}/blob/534ae3c60e5c99e555118f84c4f90ec71ff108f5/docs/replica-builds.md)
+
+- `robotd`、`padd-feetech`（安装为 `padd`）和 `mediad` 使用 [replica-control.69]({repo}/tree/replica-control.69)（[4d60c300]({repo}/tree/4d60c300c6d271feaafe75aa9b342cae42b4b9fe)）。
+- `autod`、`mapd`、`tofd` 和 `btd` 复用 [replica-control.62]({repo}/tree/replica-control.62)（[f7ff66ad8]({repo}/tree/f7ff66ad83be8d29156f8e468d05d3857cb06c77)）。"""
+
+
+def release_notes(version, package, image_hash, sums_hash, bundle=b""):
+    drivers = controller_notes(bundle)
+    require(drivers != PENDING_SOURCE, "配套驱动源码待公开或构建来源未核对，暂停更新镜像")
     root = f"https://github.com/{REPO}/releases"
     download = f"{root}/download/{IMAGE_TAG}"
+    revision = os.environ.get("GITHUB_SHA", "")
+    source = revision if re.fullmatch(r"[0-9a-f]{40}", revision) else "master"
     return f"""**新卡烧录**　Radxa ZERO 3W + 飞特 HD-1910 的 1104 镜像已预装正式软件 **{version}**。下载 [整卡镜像]({download}/{IMAGE}) 和 [同名校验文件]({download}/{SIDECAR})，核对 SHA-256 后烧录到新卡，完成配网、调零和标定。
 
 镜像 SHA-256：`{image_hash}`
 
 **已有 1104 卡**　已经准备过的卡可打开 **Studio → 设置 → 软件更新** 查看说明并确认安装。原版 1104 首次在线升级，请先按 [原卡准备说明]({root}/tag/{PREFIX}2026.11.20) 验签并运行工具，重启一次。[{version} 正式软件说明和离线更新包]({root}/tag/{PREFIX}{version})。这条发布流程只更新下载文件，已经烧录的卡由使用者决定何时安装。
 
-本次构建以 1104 原厂镜像为底，保留其主板和舵机适配。镜像与签名软件的构建核验结果见 [1104-build.json]({download}/{BUILD})。新卡启动、热点切换和实际运动仍需实机验收。
+本次构建沿用 1104 底图和飞特适配，修复已知的日志配置损坏，更新 [Radxa 无线驱动和固件](https://github.com/radxa-pkg/aic8800/releases/tag/5.0%2Bgit20260123.5f7be68d-11)。普通 Studio 更新不更换无线内核模块。详见 [SDIO 构建脚本和验证说明](https://github.com/{REPO}/tree/{source}/software/image/radxa-zero3w) 和 [1104-build.json]({download}/{BUILD})。新卡启动、断电重连、热点切换和实际运动仍需实机验收。
+
+**更新服务**　新镜像包含 [#74 健康检查修复](https://github.com/{REPO}/blob/{source}/software/updater/health.py)。旧卡的独立更新服务不会随 Studio 升级自动替换。如果重启后看不到版本、更新按钮变灰，请先核对[旧卡适用范围](https://github.com/{REPO}/blob/{source}/software/updater/repair1104/README.md)。
+
+**可选配套驱动源码**　镜像保留底图原有的控制程序。以下信息对应正式软件中可另行安装的配套驱动。{drivers}
 
 `factory-1104-source.xz` 是维护者重建镜像时使用的原始底图，历史验收记录针对该底图。当前烧卡文件使用上方的整卡镜像链接。完整附件校验见 [SHA256SUMS.txt]({download}/{SUMS})。模型仅供个人非商业复刻，各组件许可见附件。
 
@@ -189,7 +247,7 @@ def release_notes(version, package, image_hash, sums_hash):
 
 def promote(out, version):
     version, package = stable(version)
-    local = verify(out, version, package)
+    local, revision = verify(out, version, package)
     release, assets = target()
     if complete(release, assets, version, package):
         cleanup(assets)
@@ -198,6 +256,7 @@ def promote(out, version):
     keep = others(assets)
     sums_data = checksum_file(keep | local)
     local[SUMS] = hashlib.sha256(sums_data).hexdigest()
+    notes = release_notes(version, package, local[IMAGE], local[SUMS], controller_bundle(revision))
     with tempfile.TemporaryDirectory(dir=out.parent, prefix="refresh1104-") as temporary:
         temp = Path(temporary)
         staged = {}
@@ -256,7 +315,6 @@ def promote(out, version):
     require(others(assets) == keep and all(asset_hash(assets[n]) == local[n] for n in NAMES),
             "Remote assets changed during promotion")
     title = f"1104 正式镜像 · Radxa ZERO 3W · 预装软件 {version}"
-    notes = release_notes(version, package, local[IMAGE], local[SUMS])
     api(f"{API}/{release['id']}", "PATCH", {"name": title, "body": notes, "make_latest": "true"})
     cleanup(assets)
     release, assets = target()

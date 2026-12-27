@@ -25,6 +25,7 @@ sys.path[:0] = [str(HERE.parent), str(HERE.parent / "deps")]
 from studio import pad as P  # noqa: E402
 from studio import pad_combo as C  # noqa: E402
 from studio import pad_drive as D  # noqa: E402
+from studio.estop import EStop  # noqa: E402
 from studio.log import Log  # noqa: E402
 from studio.rpc import RpcError, Timeout, Unreachable  # noqa: E402
 
@@ -993,6 +994,124 @@ class PairTest(PadTestBase):
 # ---------------- 急停 ----------------
 
 class EStopTest(PadTestBase):
+    def test_wii_bluetooth_name_never_suggests_switch_minus(self):
+        self.cfg.connect_pad(XBOX, "Nintendo RVL-CNT-01-TR")
+        self.watch()
+        snap = self.ops.snapshot()
+        self.assertEqual(snap["status"]["active"]["kind"], "generic")
+        self.assertFalse(snap["live"].get("device"))
+        self.tap.attach(dict(XBOX_DEV, name="Microduck Wii Remote v2"))
+        snap = self.ops.snapshot()
+        self.assertEqual(snap["live"]["device"]["kind"], "generic")
+        self.ops.handle({"op": "estop_test", "action": "start"})
+        wait_until(lambda: self.state() == "failed", what="Select 超时")
+        result = self.ops.snapshot()["estop_test"]
+        self.assertEqual(result["failed_at"], "press")
+        self.assertEqual(result["fix"], "核对手柄和 Select 映射")
+
+    def test_physical_stop_never_assumes_an_active_default_pad_mapping(self):
+        stop = EStop()
+        stop.finish("timeout", "未确认", now=1)
+        for state, age in ((None, None), ({}, 0), (bus(mode="commissioning"), 0), (bus(phase=None), 0),
+                           (bus(mode="other"), 0), (bus(phase="holding"), 0), (bus(), 10)):
+            with self.subTest(state=state, age=age):
+                why = stop.status(present=True, bus=state, bus_age_s=age, now=2)["why"]
+                self.assertIn("只能关电源", why)
+                self.assertNotIn("手柄", why)
+        why = stop.status(present=True, bus=bus(), bus_age_s=0, now=2)["why"]
+        self.assertIn("关电源", why)
+        self.assertNotRegex(why, "手柄|Wii|Home|Select")
+
+    def test_wii_never_credits_a_different_or_unidentified_remote(self):
+        self.cfg.connect_pad(XBOX, "Nintendo")
+        self.watch()
+        records = []
+        self.ops.on_estop_passed = records.append
+        for unique in (PRO, ""):
+            with self.subTest(unique=unique):
+                self.tap.attach(dict(XBOX_DEV, name="Microduck Wii Remote v2", unique=unique))
+                self.ops.test = {"state": "passed", "ms": 90}
+                self.ops._estop_passed_record()
+                self.assertEqual(records, [])
+                self.assertFalse(self.ops.snapshot()["estop"]["ok"])
+                self.assertEqual(self.state(), "idle")
+
+    def test_wii_mapping_change_or_stale_status_invalidates_test(self):
+        self.cfg.connect_pad(XBOX, "Nintendo")
+        self.watch()
+        dev = dict(XBOX_DEV, name="Microduck Wii Remote v2")
+        self.tap.attach(dev)
+        mapping = {"device": dev, "profile": None, "output_blocked": False}
+        self.ops.mapping._receive({"status": mapping})
+        self.ops.handle({"op": "estop_test", "action": "start"})
+        wait_until(lambda: self.state() == "armed")
+        mapping["profile"] = {"bindings": {"select": {"kind": "key", "code": 304}}}
+        self.ops.mapping._receive({"status": mapping})
+        self.assertEqual(self.ops.snapshot()["estop_test"]["state"], "idle")
+        self.assertTrue(self.ops.snapshot()["live"]["mapping_custom"])
+        self.assertEqual(self.ops.onboard_view()["select_input"], "key:304")
+        records = []
+        self.ops.on_estop_passed = records.append
+        self.ops.handle({"op": "estop_test", "action": "start"})
+        wait_until(lambda: self.state() == "armed")
+        self.tap.key(314, True)
+        self.tap.key(314, False)
+        self.assertEqual(self.state(), "armed")
+        self.tap.key(304, True)
+        wait_until(lambda: self.ops.test.get("_on_while_pressed") is True)
+        self.tap.key(304, False)
+        self.robot_ok(torque_on=False)
+        wait_until(lambda: records, what="custom Wii Select verified")
+        self.assertEqual(records[0]["select_input"], "key:304")
+        self.ops.mapping._at -= 3
+        snap = self.ops.snapshot()
+        self.assertTrue(snap["live"]["mapping_unknown"])
+        self.assertFalse(snap["estop"]["ok"])
+        self.assertEqual(snap["estop_test"]["state"], "idle")
+
+    def test_wii_mac_change_during_torque_readback_blocks_credit(self):
+        self.cfg.connect_pad(XBOX, "Nintendo")
+        self.watch()
+        self.tap.attach(dict(XBOX_DEV, name="Microduck Wii Remote v2"))
+        records = []
+        self.ops.on_estop_passed = records.append
+        self.ops.handle({"op": "estop_test", "action": "start"})
+        wait_until(lambda: self.state() == "armed")
+        self.press_select()
+        self.tap.key(314, False)
+        self.cfg.connect_pad(PRO, "other")
+        self.ops.handle({"op": "refresh"})
+        self.robot_ok(torque_on=False)
+        wait_until(lambda: self.ops.test.get("state") == "idle")
+        self.assertEqual(records, [])
+
+    def test_estop_proof_keeps_wii_adapter_separate_from_bluetooth_name(self):
+        self.cfg.connect_pad(XBOX, "Nintendo")
+        self.watch()
+        self.tap.attach(dict(XBOX_DEV, name="Microduck Wii Remote v2"))
+        wait_until(lambda: self.ops.snapshot()["estop"]["ok"], what="Wii connected")
+        records = []
+        self.ops.on_estop_passed = records.append
+        self.ops.test = {"state": "passed", "ms": 100}
+        self.ops._estop_passed_record()
+        self.assertEqual(records[0]["name"], "Nintendo")
+        self.assertEqual(records[0].get("adapter"), "Microduck Wii Remote v2")
+        self.tap.attach(dict(XBOX_DEV, name="Microduck Wii Remote"))
+        self.assertEqual(self.state(), "idle")
+        self.ops._estop_passed_record()
+        self.assertEqual(len(records), 1)
+
+    def test_wii_disconnect_during_estop_does_not_credit_a_replacement(self):
+        self.cfg.connect_pad(XBOX, "Nintendo")
+        self.watch()
+        self.tap.attach(dict(XBOX_DEV, name="Microduck Wii Remote"))
+        wait_until(lambda: self.ops.snapshot()["estop"]["ok"], what="Wii connected")
+        self.ops.handle({"op": "estop_test", "action": "start"})
+        wait_until(lambda: self.state() == "armed", what="Wii test armed")
+        self.ops._on_tap_report({"report": "detached", "why": "disconnected"})
+        self.tap.attach(dict(XBOX_DEV, name="Microduck Wii Remote v2"))
+        self.assertEqual(self.state(), "idle")
+
     def ready(self):
         self.cfg.connect_pad(XBOX, "Xbox Wireless Controller")
         self.watch()
@@ -2918,6 +3037,15 @@ class ParseTest(unittest.TestCase):
         self.assertEqual([P.pad_kind(n) for n in ("Xbox Wireless Controller", "DualSense Wireless Controller",
                                                   "Wireless Controller", "Pro Controller", "GameSir-Nova 2 Lite")],
                          ["xbox", "ps", "ps", "switch", "generic"])
+
+    def test_nintendo_needs_a_switch_model_before_showing_switch_controls(self):
+        for name in ("Nintendo RVL-CNT-01", "Nintendo RVL-CNT-01-TR", "Nintendo Wii Remote",
+                     "Wiimote", "Nintendo", "Microduck Wii Remote", "Microduck Wii Remote v2"):
+            with self.subTest(name=name):
+                self.assertEqual(P.pad_kind(name), "generic")
+                self.assertEqual(P.pad_kind(name, 0x057E), "generic")
+        for name in ("Pro Controller", "Nintendo Switch Pro Controller", "Joy-Con (R)"):
+            self.assertEqual(P.pad_kind(name, 0x057E), "switch")
 
     def test_bluetoothctl_lines(self):
         line = "\x01\x1b[0;94m\x02[Pro Controller]\x01\x1b[0m\x02# [CHG] Device 98:B6:E9:28:06:09 RSSI: -61\r"

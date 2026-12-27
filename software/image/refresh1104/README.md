@@ -1,6 +1,10 @@
 # ZERO 3W 的 1104 出厂镜像刷新
 
+发布前先完成[公版发布与旧卡升级检查清单](../../../docs/公版发布与旧卡升级检查清单.md)。同时核对最终压缩镜像、实际挂载的更新脚本和旧卡原地升级，尤其是重启后仍能读取版本的 #74 回归。
+
 新卡始终从 [1104 镜像发布页](https://github.com/fanhao375/microduck-replica/releases/tag/microduck-replica-image-20261104)下载。页面显示镜像内的正式软件版本、镜像 SHA-256，以及原版 1104 卡首次升级的方法。烧录文件名固定为 [microduck-replica-20261104.img.xz](https://github.com/fanhao375/microduck-replica/releases/download/microduck-replica-image-20261104/microduck-replica-20261104.img.xz)。1104 表示 Radxa ZERO 3W + 飞特 HD-1910 的整卡底图。已经烧好的卡继续由用户在 Studio 中确认软件更新。
+
+每次刷新整卡镜像时，构建器自动安装 [Radxa ZERO 3W 的 AIC8800D80 SDIO 驱动与固件](../radxa-zero3w/README.md)。普通 Studio 软件更新不包含这个内核驱动。镜像构建记录中的 `radxa_sdio_sha256` 可用于核对三个模块及 D80 U02 固件。
 
 ## 触发与选择版本
 
@@ -20,9 +24,25 @@
 
 具有仓库写权限的作业仅调用默认分支同一提交中的发布器。它从本次构建按 artifact ID 取回镜像、镜像 SHA-256 文件及构建记录，把这些文件作为数据读取。标签提交、软件包和准备工具中的代码都在读权限的构建阶段处理。
 
+## 旧卡更新故障 #74
+
+1. 继续使用原签名准备工具。核对公钥、签名、工具摘要和完整暂存目录。准备清单中的 `health.py` 记录的是 11.20 的输入，保留原值。
+2. 在离线镜像副本中，使用[原卡准备代码](../../updater/stock1104/install.py)把已知旧脚本原子替换为[公版健康检查](../../updater/health.py)。只接受[已审核的摘要](../../../docs/公版发布与旧卡升级检查清单.md)。将实际文件摘要写入镜像内的 `factory-preload.json`。
+3. 重新解压交付镜像，只读检查原准备工具的其余文件、活动链接、服务配置和脚本原始字节。核对旧卡修复工具能识别出相同软件版本和已修复状态。读回失败时不输出成品。上传前再次核对 `1104-build.json` 的 `updater_health_sha256`。同版本远端记录缺少或不符合该项时停止，保留当前下载供人工核查。
+
+普通 Studio 升级保留卡上独立更新服务。遇到版本查不到、更新按钮变灰，先看[旧卡恢复说明](../../updater/repair1104/README.md)和[验收范围](../../../docs/1104-旧卡更新修复验收.md)。不要在 A7Z 上运行此工具。
+
+**驱动预装仍需单独核对。** 12.20 发布镜像另做了 control.69 出厂预装。这里的刷新脚本仍校验底图原有控制程序，不能单靠刷新脚本复现该预装。下一轮如需沿用该配置，先隔离自动替换，核对出厂标记、实际程序和配套源码，完成同等预装与验收后再发布。发布器无法读取或识别配套源码组合时会在上传前停止。源码版本核对不能代替核验公开链接、镜像字节和硬件。
+
+## 首次启动的 journald 检查
+
+在已发布的 2026.12.9 ZERO 3W 1104 镜像中，`/etc/systemd/journald.conf` 含有 1,431 个 `0xff` 字节。systemd 可能因此在读取 drop-in 之前停止解析。构建时仅把这一已知损坏内容替换为有效的 `[Journal]` 空节，保留有效的主配置和现有 drop-in。构建器重新解压并只读挂载交付镜像，逐字节核对主配置。其他损坏内容需要人工检查。
+
+默认继续把内核日志写入 journal。若要单独排查内核日志洪泛，可在实验卡的 `/etc/systemd/journald.conf.d/90-microduck-read-kmsg-test.conf` 中加入 `[Journal]` 下的 `ReadKMsg=no`，然后重启。此设置只停止 journald 读取内核消息，`dmesg` 在本次启动仍可读取内核环形缓冲区。删除该文件并重启即可恢复。对照测试应使用同一份已修复的主配置，仅改变此 drop-in。此设置未作为出厂默认项。
+
 ## 本地复现与发布
 
-在有 loop、ext4、overlayfs 和网络命名空间支持的 Linux 上运行。安装 `python3`（3.10 或更高）、`gh`、`qemu-user-static`、`minisign`、`xz-utils`、`zstd`、`e2fsprogs`、`util-linux`、`iproute2` 和 GNU tar。工作目录需容纳两份展开的底图、输入和输出，放在 Linux 本地文件系统中。下面从已审核的默认分支检出目录运行，使用已登录的 `gh`。
+在有 loop、ext4、overlayfs 和网络命名空间支持的 Linux 上运行。安装 `python3`（3.10 或更高）、`gh`、`qemu-user-static`、`minisign`、`xz-utils`、`zstd`、`e2fsprogs`、`util-linux`、`iproute2`、`build-essential`、`gcc-aarch64-linux-gnu`、`binutils-aarch64-linux-gnu`、`kmod`、`curl`、`ca-certificates` 和 GNU tar。工作目录需容纳两份展开的底图、输入和输出，放在 Linux 本地文件系统中。下面从已审核的默认分支检出目录运行，使用已登录的 `gh`。
 
 ```bash
 set -euo pipefail

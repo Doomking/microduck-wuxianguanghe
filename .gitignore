@@ -21,3 +21,11 @@ analysis-output/
 # Lock / backup files EasyEDA Pro and Office write just by opening a project.
 ~$*
 *.bak
+
+# Locally built SD-card images and downloaded build inputs.
+/artifacts/
+
+# Local IDE configuration and device/flashing logs.
+.idea/
+/log/
+/_testlogs/

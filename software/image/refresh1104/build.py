@@ -15,9 +15,13 @@ import time
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'updater'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bootstrap import profile, verify_tree
 from control import Engine
+import journald_config
 from package import unpack_outer
+from repair1104 import repair
+from stock1104 import install as stock
 
 BASE = 'f9970ec551bcddbeeae9748b0ce38f36450fa1497618c07920723849f975aa78'
 PREP = '41c5988ea4f711b106743b9538ff6fea221841aae06105ade00853c194279f07'
@@ -80,6 +84,36 @@ def checked_prep(root, prepare):
     return api, files
 
 
+def approved_health():
+    # Windows may check out the public source with CRLF. Never normalize image bytes.
+    source = Path(__file__).resolve().parents[2] / 'updater/health.py'
+    data = source.read_bytes().replace(b'\r\n', b'\n')
+    require(hashlib.sha256(data).hexdigest() == repair.FIXED, 'unreviewed factory health.py')
+    return data
+
+
+def online_health(root, prepare, *, upgrade=False):
+    """Apply the reviewed #74 fix to the staged overlay, or check it without writing."""
+    api, files = checked_prep(root, prepare)
+    original = json.loads(files['manifest.json'])['payload']['health.py']
+    require(original == repair.OLD == hashlib.sha256(files['health.py']).hexdigest(),
+            'unexpected preparation health.py')
+    revised = {**files, 'health.py': approved_health()}
+    if upgrade:
+        # Keep the signed archive and manifest intact. Check the complete original
+        # overlay before allowing the stock helper's atomic single-file upgrade.
+        require(api['stage'](root, files, mode='check') == '已完整暂存', 'missing original online preparation')
+        stock.stage(root, revised, mode='prepare')
+    # The signed helper checks every byte, the active selector and all three links.
+    require(api['stage'](root, revised, mode='check') == '已完整暂存', 'online host service overrides missing')
+    for unit in (stock.ENGINE, stock.CONTROL):
+        directory = root / stock.SYSTEMD.lstrip('/') / (unit + '.service.d')
+        require({p.name for p in directory.glob('*.conf')} == {stock.NAME}, 'unexpected drop-in for ' + unit)
+    digest = sha(root / repair.HEALTH.lstrip('/'))
+    require(digest == repair.FIXED, 'incorrect online health.py')
+    return digest
+
+
 def install(root, work, package, prepare, version):
     api, files = checked_prep(root, prepare)
     require(api['check_stock'](root, json.loads(files['manifest.json'])) == STOCK, 'expected factory software')
@@ -121,9 +155,8 @@ def install(root, work, package, prepare, version):
     return manifest
 
 
-def verify(root, prepare, version, manifest):
-    api, files = checked_prep(root, prepare)
-    require('已完整暂存' in api['stage'](root, files, mode='check'), 'online host service overrides missing')
+def verify(root, version, manifest):
+    require(repair.Host(root).identify() == (version, repair.FIXED), 'unexpected 1104 update service or health.py')
     suite = root / SUITE
     require(os.readlink(suite / 'current') == 'releases/' + version, 'wrong active release')
     require((suite / 'releases' / STOCK).is_dir(), 'factory rollback version is missing')
@@ -148,6 +181,14 @@ def verify(root, prepare, version, manifest):
     return len(meta['files'])
 
 
+def sdio_files(root):
+    modules = Path('usr/lib/modules/6.1.115-vendor-rk35xx/updates/dkms')
+    paths = [modules / f'aic8800_{name}_sdio.ko' for name in ('bsp', 'btlpm', 'fdrv')]
+    firmware = Path('usr/lib/firmware/aic8800_fw/SDIO/aic8800D80')
+    paths.append(firmware / 'fmacfw_8800d80_u02.bin')
+    return {str(path): sha(root / path) for path in paths}
+
+
 def build(base, package, prepare, version, out, work):
     require(os.geteuid() == 0, 'run as root on Linux')
     require(re.fullmatch(r'[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', version),
@@ -165,9 +206,14 @@ def build(base, package, prepare, version, out, work):
     package_hash = sha(package)
     with mounted(raw, root, readonly=False):
         manifest = install(root, work, package, prepare, version)
+        health_digest = online_health(root, prepare, upgrade=True)
+        journal_config = journald_config.repair(root)
+        run('bash', Path(__file__).resolve().parents[1] / 'radxa-zero3w/sdio.sh', root, '--require-zero3w')
         factory = {'schema': 1, 'base_version': '1104', 'software_version': version,
                    'source_revision': manifest['source_revision'], 'base_sha256': BASE,
-                   'package_sha256': package_hash, 'prepare_sha256': PREP}
+                   'package_sha256': package_hash, 'prepare_sha256': PREP,
+                   'updater_health_sha256': health_digest,
+                   'radxa_sdio_sha256': sdio_files(root)}
         dump(root / 'usr/share/doc/microduck/factory-preload.json', factory)
     # Read back the distributable into an independent raw file before inspecting its filesystem.
     with tempfile.TemporaryDirectory(dir=out) as tmp:
@@ -180,7 +226,10 @@ def build(base, package, prepare, version, out, work):
             run('xz', '-T4', '-dc', image, stdout=f)
         require(sha(delivered) == sha(raw), 'compressed image readback mismatch')
         with mounted(delivered, root, readonly=True):
-            count = verify(root, prepare, version, manifest)
+            journald_config.verify(root, journal_config)
+            require(online_health(root, prepare) == factory['updater_health_sha256'], 'health.py readback mismatch')
+            count = verify(root, version, manifest)
+            require(sdio_files(root) == factory['radxa_sdio_sha256'], 'Radxa SDIO readback mismatch')
             require(json.loads((root / 'usr/share/doc/microduck/factory-preload.json').read_text()) == factory,
                     'factory preload record mismatch')
             run('unshare', '--mount', '--net', '--pid', '--fork', sys.executable, Path(__file__).with_name('smoke.py'),

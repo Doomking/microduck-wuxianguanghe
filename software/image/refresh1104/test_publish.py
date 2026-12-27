@@ -14,6 +14,19 @@ import publish as pub
 
 VERSION = "2026.11.22"
 PACKAGE = "a" * 64
+HEALTH = "c818c91380c81f4a1abb2c8c03c49eb09a561af21b86ffffedf73a97a43d528f"
+REVIEWED_BUNDLE = b"""
+PENDING_SOURCE='0'*40
+ROBOTD_BUILD='replica-0232-feetech-control.69'
+ROBOTD_SOURCE='79e1cb804a18683d3c34d9648b591c65b9d5aa72'
+PADD_SOURCE='79e1cb804a18683d3c34d9648b591c65b9d5aa72'
+MEDIAD_SOURCE='79e1cb804a18683d3c34d9648b591c65b9d5aa72'
+AUTOD_SOURCE='7eb719bde9520b80b6d58bcd35ba103717db5986'
+MAPD_SOURCE='7eb719bde9520b80b6d58bcd35ba103717db5986'
+TOFD_SOURCE='7eb719bde9520b80b6d58bcd35ba103717db5986'
+BTD_SOURCE='7eb719bde9520b80b6d58bcd35ba103717db5986'
+raise AssertionError('controller_bundle.py must never execute')
+"""
 
 
 def digest(data):
@@ -27,7 +40,11 @@ class Publication(unittest.TestCase):
         self.out = Path(tmp.name) / "out"
         self.out.mkdir()
         image = b"new factory image"
+        self.sdio = {f"usr/lib/modules/6.1.115-vendor-rk35xx/updates/dkms/aic8800_{name}_sdio.ko": digest(name.encode())
+                     for name in ("bsp", "btlpm", "fdrv")}
+        self.sdio["usr/lib/firmware/aic8800_fw/SDIO/aic8800D80/fmacfw_8800d80_u02.bin"] = digest(b"fw")
         record = dict(schema=1, base_version="1104", software_version=VERSION,
+                      radxa_sdio_sha256=self.sdio, updater_health_sha256=HEALTH,
                       base_sha256=pub.BASE_HASH, prepare_sha256=pub.PREP_HASH, package_sha256=PACKAGE,
                       source_revision="e" * 40, image_sha256=digest(image), image_bytes=len(image),
                       verified_runtime_files=37, compressed_image_readback=True, ext4_checked=True,
@@ -41,6 +58,8 @@ class Publication(unittest.TestCase):
         self.upload(pub.IMAGE, b"original factory image")
         self.upload("licenses.txt", b"factory licenses")
         self.fail_on = None
+        self.bundle = REVIEWED_BUNDLE
+        self.bundle_reads = []
         self.built_sha = PACKAGE
         self.release_version = VERSION
         for name, func in {"api": self.api, "gh": self.gh, "target": self.target, "pages": self.catalog}.items():
@@ -65,6 +84,11 @@ class Publication(unittest.TestCase):
 
     def gh(self, *args):
         if args[0] == "api":
+            if "/contents/" in args[-1]:
+                self.bundle_reads.append(args[-1])
+                if self.bundle is None:
+                    raise OSError("missing bundle")
+                return self.bundle
             return self.files[int(args[-1].split("/")[-1])][1]
         self.assertEqual(args[:3], ("release", "upload", pub.IMAGE_TAG))
         path = Path(args[3])
@@ -89,6 +113,100 @@ class Publication(unittest.TestCase):
     def promote(self):
         with redirect_stdout(io.StringIO()):
             pub.promote(self.out, VERSION)
+
+    def test_missing_or_invalid_sdio_proof_blocks_promotion_before_upload(self):
+        original = self.files.copy()
+        path = self.out / pub.BUILD
+        record = json.loads(path.read_bytes())
+        first, *others = self.sdio
+        for value in (None, {p: self.sdio[p] for p in others}, self.sdio | {first: "bad"},
+                      self.sdio | {first: None}, self.sdio | {"unexpected": digest(b"other")}):
+            with self.subTest(value=value):
+                record["radxa_sdio_sha256"] = value
+                path.write_bytes(json.dumps(record).encode())
+                with self.assertRaisesRegex(ValueError, "SDIO"):
+                    self.promote()
+                self.assertEqual(self.files, original)
+
+    def test_missing_or_wrong_health_proof_blocks_promotion_before_upload(self):
+        original = self.files.copy()
+        path = self.out / pub.BUILD
+        record = json.loads(path.read_bytes())
+        del record["updater_health_sha256"]
+        for value in (None, "d2c08e3a74db6d658dfeb86e161f923513e1764dd5247ea706832c06c2378f97", "b" * 64):
+            with self.subTest(value=value):
+                if value is not None:
+                    record["updater_health_sha256"] = value
+                path.write_bytes(json.dumps(record).encode())
+                with self.assertRaisesRegex(ValueError, "updater_health_sha256"):
+                    self.promote()
+                self.assertEqual(self.files, original)
+
+    def test_notes_link_the_image_hook_at_the_workflow_revision(self):
+        revision = "b" * 40
+        with patch.dict(pub.os.environ, {"GITHUB_SHA": revision}):
+            self.promote()
+        self.assertIn(f"/tree/{revision}/software/image/radxa-zero3w", self.release["body"])
+        self.assertIn(f"/blob/{revision}/software/updater/health.py", self.release["body"])
+        self.assertIn("旧卡", self.release["body"])
+        self.assertIn("radxa-pkg/aic8800/releases/tag/5.0%2Bgit20260123.5f7be68d-11", self.release["body"])
+
+    def test_driver_sources_follow_the_packaged_software_revision(self):
+        with patch.dict(pub.os.environ, {"GITHUB_SHA": "b" * 40}):
+            self.promote()
+        self.assertEqual(self.bundle_reads,
+                         [f"repos/{pub.REPO}/contents/software/studio/deploy/controller_bundle.py?ref={'e' * 40}"])
+        body = self.release["body"]
+        self.assertIn("可选配套驱动", body)
+        self.assertIn("保留底图", body)
+        base = "https://github.com/fanhao375/microduck"
+        for tag, commit, programs in (
+                ("69", "4d60c300c6d271feaafe75aa9b342cae42b4b9fe", ("robotd", "padd-feetech", "padd", "mediad")),
+                ("62", "f7ff66ad83be8d29156f8e468d05d3857cb06c77", ("autod", "mapd", "tofd", "btd"))):
+            line, = (line for line in body.splitlines() if f"{base}/tree/replica-control.{tag}" in line)
+            self.assertIn(f"{base}/tree/{commit}", line)
+            for name in programs:
+                self.assertIn(f"`{name}`", line)
+        self.assertIn(f"{base}/blob/534ae3c60e5c99e555118f84c4f90ec71ff108f5/docs/replica-builds.md", body)
+        self.assertNotIn("源码待公开", body)
+        self.promote()
+        self.assertEqual(len(self.bundle_reads), 1)
+
+    def test_unknown_driver_combination_does_not_inherit_source_links(self):
+        for name in ("ROBOTD", "PADD", "MEDIAD", "AUTOD", "MAPD", "TOFD", "BTD"):
+            with self.subTest(name=name):
+                changed = self.bundle.replace(f"{name}_SOURCE='7".encode(), f"{name}_SOURCE='8".encode())
+                self.assertNotEqual(changed, self.bundle)
+                notes = pub.controller_notes(changed)
+                self.assertIn("源码待公开", notes)
+                self.assertNotIn("replica-control.", notes)
+        for changed in (self.bundle.replace(b"control.69", b"control.70"),
+                        self.bundle + b"NEW_SOURCE = 'unknown'\n", self.bundle + b"BTD_SOURCE = PENDING_SOURCE\n",
+                        self.bundle + b"BTD_SOURCE: str = 'unknown'\n", b"not valid Python!"):
+            self.assertIn("源码待公开", pub.controller_notes(changed))
+
+    def test_missing_or_unreviewed_controller_source_stops_before_upload(self):
+        original = self.files.copy()
+        for bundle in (None, REVIEWED_BUNDLE.replace(b'control.69', b'control.70')):
+            with self.subTest(bundle=bundle is None):
+                self.bundle = bundle
+                with self.assertRaisesRegex(ValueError, "源码待公开"):
+                    self.promote()
+                self.assertEqual(self.files, original)
+                self.assertFalse(self.release["body"])
+
+    def test_same_version_missing_remote_proof_requires_review_not_auto_replacement(self):
+        self.promote()
+        remote = self.target()[1][pub.BUILD]["id"]
+        record = json.loads(self.files[remote][1])
+        del record["updater_health_sha256"]
+        self.files[remote] = (pub.BUILD, json.dumps(record).encode())
+        original = self.files.copy()
+        with self.assertRaisesRegex(ValueError, "updater_health_sha256"):
+            pub.complete(*self.target(), VERSION, PACKAGE)
+        with self.assertRaisesRegex(ValueError, "updater_health_sha256"):
+            self.promote()
+        self.assertEqual(self.files, original)
 
     def test_newest_uses_numeric_versions_and_only_published_stable_tags(self):
         release, = self.catalog("")

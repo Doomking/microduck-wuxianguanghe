@@ -52,6 +52,14 @@ try {
     draw();
   })()`);
   await wait('document.querySelector(".imu-page")', 'IMU page');
+  for (const reply of [{ok:false}, {ok:false,reason:'RPC timeout'}]) {
+    await js(`document.querySelector('.imu-relax').click()`);
+    assert.equal(await js('calls.pop().name'), 'relax');
+    await js(`replies.shift()(${JSON.stringify(reply)})`);
+    await wait(`document.querySelector('.imu-stance').innerText.includes('紧急时关电源')`, 'commissioning power fallback');
+    if (reply.reason) await wait(`document.querySelector('.imu-stance').innerText.includes('RPC timeout')`, 'failure detail retained');
+    assert.doesNotMatch(await js(`document.querySelector('.imu-stance .banner.bad').innerText`), /Wii|Select|Home/);
+  }
   assert.equal(await js(`!!document.querySelector('.imu-diagnostic')`), false, 'normal control without startup evidence keeps its normal health display');
   // The actual IMU component must show a diagnostic board even while all motion
   // samples and servo responses are unavailable; it cannot call this calibrated.
@@ -151,8 +159,15 @@ try {
   await js(`const select=document.querySelector('select[aria-label="总线 IMU 类型"]'); select.value='legacy'; select.dispatchEvent(new Event('change',{bubbles:true}));`);
   await pause(100);
   await js(`clickText('保存类型并重新连接')`);
-  await pause(750);
-  await js(`clickText('已扶稳，确认重连并重新标定')`);
+  await wait(`[...document.querySelectorAll('#fixture button')].some(
+    b => b.textContent.trim() === '已扶稳，确认重连并重新标定' && !b.disabled)`,
+    'profile reconnect confirmation becomes enabled');
+  // TwoStep also ignores clicks during its guard even when the button is enabled.
+  await js(`(async () => {
+    const { ARM_GUARD_MS } = await import('/confirm.js');
+    await new Promise(resolve => setTimeout(resolve, ARM_GUARD_MS + 50));
+    clickText('已扶稳，确认重连并重新标定');
+  })()`);
   await wait('calls.some(c=>c.args.op==="profile-select")', 'profile selection command');
   assert.deepEqual(await js(`calls.find(c=>c.args.op==='profile-select').args`), {op:'profile-select',profile:'legacy',confirmed:true});
   await js(`replies.shift()({ok:true,data:{}})`);
@@ -187,16 +202,29 @@ try {
     const source=await (await fetch('/app.js')).text();
     const component=source.slice(source.indexOf('const TEXT_TYPES'),source.indexOf('function TopBar'));
     const {html,h,render,useState,useEffect,useCallback}=await import('/vendor/preact-htm.module.js');
-    const EStop=Function('html','useState','useEffect','useCallback','link',component+';return EStop;')(
-      html,useState,useEffect,useCallback,props.link);
-    const root=document.createElement('aside');document.body.append(root);
-    render(h(EStop,{st:{mode:'commissioning'},live:true,open:true}),root);
+    const {t:tr,getLocale}=await import('/i18n/core.js');
+    const EStop=Function('html','useState','useEffect','useCallback','link','tr','getLocale',component+';return EStop;')(
+      html,useState,useEffect,useCallback,props.link,tr,getLocale);
+    const root=document.createElement('aside');root.id='stop-fixture';document.body.append(root);
+    window.drawStop=(st,open)=>render(h(EStop,{st,live:false,open}),root);
+    drawStop({},false);
   })()`);
+  for (const st of [{}, {mode:'commissioning'}, {mode:'motion',posture:'starting'}]) {
+    await js(`drawStop(${JSON.stringify(st)},false)`);
+    const text = await js("document.querySelector('#stop-fixture').innerText");
+    assert.match(text, /关电源/);
+    assert.doesNotMatch(text, /Wii|Select|Home/);
+  }
+  await js(`drawStop({mode:'motion',estop:{state:'unavailable',why:'超时，按手柄 Select（Wii 默认 Home）或关电源'}},true)`);
+  assert.doesNotMatch(await js(`document.querySelector('#stop-fixture').innerText`), /Wii|Select|Home/);
+  await js(`drawStop({mode:'commissioning'},true)`);
   await pause(120);
   await js(`window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',key:' ',bubbles:true}));`);
   await wait(`calls.some(c=>c.name==='relax')`, 'Space emergency relax retained');
   assert.deepEqual(await js(`calls.find(c=>c.name==='relax').args`), {});
-  await js(`replies.shift()({ok:true,data:{}})`);
+  await js(`replies.shift()({ok:false,error:'RPC timeout'})`);
+  await wait(`document.querySelector('#stop-fixture').innerText.includes('紧急时关电源')`, 'stale status keeps power fallback');
+  assert.match(await js(`document.querySelector('#stop-fixture').innerText`), /RPC timeout/);
   // Render the real overview band with only unrelated dependencies supplied by
   // the fixture. Missing servos and diagnostic IMU evidence are separate cells.
   await js(`(async()=>{
@@ -204,8 +232,9 @@ try {
     const component=source.slice(source.indexOf('function Band('),source.indexOf('function Band(')+source.slice(source.indexOf('function Band(')).indexOf('// ----------------', 1));
     const {html,h,render}=await import('/vendor/preact-htm.module.js');
     const {imuDiagnosticCopy}=await import('/startup-status.js');
-    const Band=Function('html','useStickyHeight','boardCell','padCell','BatteryCell','Badge','SensorBandCells','api','imuDiagnosticCopy',
-      component+';return Band;')(html,()=>null,()=>({big:'—'}),()=>({word:'—'}),()=>null,()=>null,()=>null,{},imuDiagnosticCopy);
+    const {t:tr,getLocale}=await import('/i18n/core.js');
+    const Band=Function('html','useStickyHeight','boardCell','padCell','BatteryCell','Badge','SensorBandCells','api','imuDiagnosticCopy','tr','getLocale',
+      component+';return Band;')(html,()=>null,()=>({big:'—'}),()=>({word:'—'}),()=>null,()=>null,()=>null,{},imuDiagnosticCopy,tr,getLocale);
     const root=document.createElement('aside');root.id='overview-band';document.body.append(root);
     window.drawBand=(diagnostic,gray=false,source='bus')=>render(h(Band,{st:{posture:'starting',servos:{online:0,total:15},imu:{source,status:'missing',diagnostic}},gray,live:!gray,onSame:()=>{}}),root);
     drawBand({status:'identified',info:{protocol:'feetech',board:'imu_to_dxl',profile:'legacy'}});
@@ -229,6 +258,7 @@ try {
     const source=await (await fetch('/app.js')).text();
     const component=source.slice(source.indexOf('function Main('),source.indexOf('function Login('));
     const {html,h,render,useState,useEffect,useRef}=await import('/vendor/preact-htm.module.js');
+    const {t:tr,getLocale}=await import('/i18n/core.js');
     const root=document.createElement('aside');root.id='main-fixture';document.body.append(root);
     window.mainListener=null;
     const link={status:'open',on:fn=>{mainListener=fn;return()=>{}},connect:()=>{}};
@@ -236,9 +266,9 @@ try {
     const ImuPage=({imu})=>html\`<output id="main-imu">\${imu?.diagnostic?.info?.board || imu?.imu_bus?.board || 'unknown'}</output>\`;
     const names=['html','useState','useEffect','useRef','useRoute','useNow','useStickyHeight','link',
       'padActivity','scrollFor','OVERVIEW','Overview','Nav','TopBar','ServoBar','TabBar','ImuPage',
-      'STALE_ALARM_MS','STUDIO_TEST'];
+      'STALE_ALARM_MS','STUDIO_TEST','tr','getLocale'];
     const values=[html,useState,useEffect,useRef,()=>'/imu',()=>performance.now(),()=>null,link,
-      {inView:false,subscribe:()=>()=>{}},()=>{},()=>false,blank,blank,blank,blank,blank,ImuPage,3000,true];
+      {inView:false,subscribe:()=>()=>{}},()=>{},()=>false,blank,blank,blank,blank,blank,ImuPage,3000,true,tr,getLocale];
     const Main=Function(...names,component+';return Main;')(...values);
     render(h(Main,{duck:{}}),root);
   })()`);
@@ -265,19 +295,17 @@ try {
   await wait(`document.querySelector('#main-imu').textContent==='ft6'`, 'Main prior daemon control identity');
   await js(`mainListener({...controlState,imu:{...controlState.imu,context_current:false,generation:100.1}})`);
   await wait(`document.querySelector('#main-imu').textContent==='unknown'`, 'Main new hello clears same-phase prior daemon identity');
-  // The actual reported entry is motion/HOME with torque already enabled.
+  // A controller with in-place verification can stay powered in motion HOME.
   // It must expose collection in place, without sending redo-start or relax.
   await js(`window.calls=[];window.replies=[];
     props.st={mode:'motion',posture:'holding',gravity:[0,0,-1],joints_age_ms:5,imu:{status:'ok'},hold:null};
     props.imu={source:'bus',mode:'motion',mount:{quat:[1,0,0,0],verified:true},
       imu_bus:{protocol:'feetech',board:'imu_to_dxl',identity:[1,1,0,68,77]},
-      coarse_sampling:{available:true,reason:null,needs_unload:true},
+      coarse_sampling:{available:true,live_verify:true,reason:null,verify_reason:null,needs_unload:false},
       redo:{can_start:false,reason:'先扶稳并卸力，等主程序确认全部失能'}};
     props.live=true;draw()`);
   await wait(`[...document.querySelectorAll('.imu-coarse button')].some(b=>b.textContent.trim()==='重新标定方向'&&!b.disabled)`, 'motion HOME installation entry enabled');
   await js(`clickText('重新标定方向')`);
-  await pause(750);
-  await js(`clickText('保持 HOME，确认采集安装方向？')`);
   await wait(`[...document.querySelectorAll('.imu-coarse button')].some(b=>b.textContent.trim()==='采静止（3 秒）'&&!b.disabled)`, 'motion HOME can collect still');
   assert.equal(await js(`calls.length`),0, 'opening collection never changes mode or torque');
   await js(`clickText('采静止（3 秒）')`);
@@ -291,18 +319,45 @@ try {
   await wait(`calls.length===3`, 'motion HOME solve request');
   await js(`replies.shift()({ok:true,data:{ok:true,mount:[1,0,0,0],confirm:[],notes:[],
     parts:{pitch_deg:8.6,roll_deg:-2.4,total_deg:24.8}}})`);
-  await wait(`[...document.querySelectorAll('.imu-coarse button')].some(b=>b.textContent.trim()==='交给主程序验证'&&b.disabled)`, 'motion HOME final write requires unload');
+  await wait(`[...document.querySelectorAll('.imu-coarse button')].some(b=>b.textContent.trim()==='交给主程序验证'&&!b.disabled)`, 'motion HOME supports in-place verification');
   assert.equal(await js(`!!document.querySelector('.imu-coarse .imu-parts')`), true, 'coarse confirmation shows correction angles');
   const correction = await js(`document.querySelector('.imu-coarse .imu-parts').innerText`);
   assert.match(correction, /俯仰[\s\S]*\+8\.6°/);
   assert.match(correction, /横滚[\s\S]*-2\.4°/);
   assert.match(correction, /总改变量[\s\S]*24\.8°/);
   assert.match(await js(`document.querySelector('.imu-coarse').innerText`), /静止时躯干姿态.*折入.*安装方向/);
-  await js(`props.imu={...props.imu,coarse_sampling:{...props.imu.coarse_sampling,needs_unload:false}};draw()`);
-  await wait(`[...document.querySelectorAll('.imu-coarse button')].some(b=>b.textContent.trim()==='交给主程序验证'&&!b.disabled)`, 'motion HOME unload preserves solved candidate');
   assert.equal(await js(`calls.some(c=>c.args.op==='redo-start'||c.name==='relax'||c.args.op==='verify')`),false);
-  // A persisted redo session may hold HOME for sampling, but must unload before
-  // final verification/cancellation. Unloading must keep the solved samples.
+  // A legacy motion controller must switch before capture. Never switch or release torque implicitly.
+  await js(`window.calls=[];props.imu={...props.imu,coarse_sampling:{available:true,live_verify:false,needs_unload:true}};draw()`);
+  await wait(`[...document.querySelectorAll('.imu-coarse button')].some(b=>b.textContent.trim()==='重新标定方向'&&b.disabled)`, 'legacy entry waits for a safe mode switch');
+  assert.equal(await js(`!!document.querySelector('.imu-coarse-steps')`),false);
+  assert.equal(await js(`calls.length`),0);
+  // Legacy HOME measurements remain available as a separate read-only check.
+  await js(`clickText('只测偏差（不写入）')`);
+  await wait(`!!document.querySelector('.imu-coarse-steps')`, 'optional read-only HOME measurement');
+  await js(`clickText('采静止（3 秒）')`);
+  await wait(`calls.length===1`, 'read-only still');
+  await js(`replies.shift()({ok:true,data:{n:30,samples:[{step:'still',g:[0,0,-1]}]}})`);
+  await wait(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='采前倾（3 秒）'&&!b.disabled)`, 'read-only forward ready');
+  await js(`clickText('采前倾（3 秒）')`);
+  await wait(`calls.length===2`, 'read-only forward');
+  await js(`replies.shift()({ok:true,data:{n:30,samples:[{step:'fwd',g:[.34,0,-.94]}]}})`);
+  await wait(`calls.length===3`, 'read-only solve');
+  await js(`replies.shift()({ok:true,data:{ok:true,mount:[1,0,0,0],confirm:[],notes:[],parts:{pitch_deg:0,roll_deg:0,total_deg:0}}})`);
+  await wait(`!!document.querySelector('.imu-coarse .imu-parts')`, 'preview shows corrections');
+  assert.equal(await js(`document.querySelector('.imu-coarse').innerText.includes('交给主程序验证')`),false);
+  assert.deepEqual(await js(`calls.map(c=>c.args.op)`),['coarse-capture','coarse-capture','solve']);
+  await js(`clickText('退出测量')`);
+  await js(`window.calls=[];props.st={...props.st,posture:'limp'};props.imu={...props.imu,redo:{can_start:true},coarse_sampling:{available:true,live_verify:false,needs_unload:false}};draw()`);
+  await wait(`[...document.querySelectorAll('.imu-coarse button')].some(b=>b.textContent.trim()==='重新标定方向'&&!b.disabled)`, 'legacy can enter after release');
+  await js(`clickText('重新标定方向')`);
+  await pause(800);
+  assert.equal(await js(`calls.length`),0);
+  await js(`clickText('扶好并已卸力，确认重启并进入标定模式？')`);
+  await wait(`calls.length===1`, 'confirmed legacy entry');
+  assert.deepEqual(await js(`calls[0]`),{name:'imu.op',args:{op:'redo-start',confirmed:true}});
+  await js(`replies.shift()({ok:true,data:{}})`);
+  // A persisted commissioning session must allow capture, verification and saving while standing.
   await js(`window.calls=[];window.replies=[];window.confirm=()=>true;
     props.st={mode:'commissioning',posture:'commissioning',gravity:[0,0,-1],joints_age_ms:5,imu:{status:'ok'},hold:null};
     props.imu={source:'bus',mode:'commissioning',mount:{quat:[1,0,0,0],verified:true},hold:null,
@@ -328,12 +383,19 @@ try {
   await js(`replies.shift()({ok:true,data:{n:30,samples:[{step:'fwd',g:[0.34,0,-0.94]}]}})`);
   await wait(`calls.some(c=>c.args.op==='solve')`, 'held samples solved');
   await js(`replies.shift()({ok:true,data:{ok:true,mount:[1,0,0,0],confirm:[],notes:[],quality:{grade:'coarse'}}})`);
-  await wait(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='交给主程序验证'&&b.disabled)`, 'redo verification requires unloading');
-  assert.match(await js(`document.querySelector('.imu-coarse').innerText`), /卸力/);
-  await js(`props.st={...props.st,hold:null};props.imu={...props.imu,hold:null};draw()`);
-  await wait(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='交给主程序验证'&&!b.disabled)`, 'unloading preserves the solved candidate');
+  await wait(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='交给主程序验证'&&!b.disabled)`, 'verified standing redo can save without release');
+  assert.equal(await js(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='取消并恢复原参数'&&b.disabled)`),true);
   assert.equal(await js(`calls.filter(c=>c.args.op==='coarse-capture').length`),2);
-  assert.equal(await js(`calls.some(c=>c.args.op==='verify')`),false, 'UI never auto-verifies or auto-relaxes');
+  assert.equal(await js(`calls.some(c=>c.args.op==='verify')`),false);
+  await js(`clickText('交给主程序验证')`);
+  await wait(`calls.some(c=>c.args.op==='verify')`, 'held verification submitted');
+  assert.deepEqual(await js(`calls.at(-1)`),{name:'imu.op',args:{op:'verify',confirmed:true,mount_wxyz:[1,0,0,0]}});
+  await js(`replies.shift()({ok:true,data:{finish_pending:true}});
+    props.imu={...props.imu,redo:{...props.imu.redo,finish_pending:true}};draw()`);
+  await wait(`/方向已保存/.test(document.querySelector('.imu-coarse').innerText)&&!document.querySelector('.imu-coarse-steps')`, 'save confirmed before returning to motion');
+  assert.equal(await js(`document.querySelector('.imu-coarse').innerText.includes('取消并恢复原参数')`),false);
+  assert.equal(await js(`calls.some(c=>c.name==='relax'||c.args.op==='redo-cancel')`),false);
+  await js(`props.st={...props.st,hold:null};props.imu={...props.imu,hold:null,redo:{active:false}};draw()`);
   // Importing an existing mounting sends only the chip type and the four numbers.
   const pickFile = (doc) => js(`(() => { const input=document.querySelector('.imu-import-file'); const dt=new DataTransfer();
     dt.items.add(new File([${JSON.stringify(doc)}], 'mount.json', {type:'application/json'})); input.files=dt.files;
