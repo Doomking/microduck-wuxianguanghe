@@ -119,7 +119,7 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ## 📺 Step-by-step video tutorials
 
-**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 16 episodes published as of 2026-12-26 (QR codes for the recording account are in [Follow me](#follow-me) above):
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 17 episodes published as of 2026-12-27 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
@@ -223,8 +223,14 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 <td nowrap><a href="https://www.bilibili.com/video/BV1LuSEzXEcN/">Bilibili</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV18G2jzwEVb/">17</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV18G2jzwEVb/">Writing the system image to the SD card</a>: with the hardware build finished, it is time to write the MicroDuck system image to an SD card and get the duck running. The episode walks through the whole flow — downloading the image, installing balenaEtcher, selecting the image, checking the target disk, flashing and verifying. Four things to watch: <strong>back up the SD card first, because flashing wipes its contents</strong>; the <code>.img.xz</code> image does not need unpacking, so select it as is; do not unplug the card while flashing, and wait for both the write and the verification to finish; only remove the reader after the green tick and "Flash completed". With the image ready, the next episode powers the duck up for the first time and connects it to Wi-Fi.</td>
+<td nowrap>1:36</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV18G2jzwEVb/">Bilibili</a></td>
+</tr>
+<tr>
 <td nowrap>Next</td>
-<td>Flashing the SD card image — wiring is done, now get the duck running.</td>
+<td>First power-on and Wi-Fi setup — image ready, now bring the duck to life.</td>
 <td nowrap>TBA</td>
 <td>—</td>
 </tr>

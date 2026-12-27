@@ -111,7 +111,7 @@
 
 ## 📺 保姆级视频教程
 
-**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-26 已更新 16 集（录制账号的二维码见上文[关注我](#关注我)）：
+**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-27 已更新 17 集（录制账号的二维码见上文[关注我](#关注我)）：
 
 <table>
 <thead>
@@ -215,8 +215,14 @@
 <td nowrap><a href="https://www.bilibili.com/video/BV1LuSEzXEcN/">B 站</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV18G2jzwEVb/">第 17 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV18G2jzwEVb/">系统镜像写入 SD 卡</a>：硬件组装完成，把 MicroDuck 系统镜像写进 SD 卡，让机器鸭真正跑起来。从下载镜像、安装 balenaEtcher，到选择镜像、核对磁盘、烧录和校验，完整走一遍操作流程。四个注意点：<strong>烧录前先备份 SD 卡数据，写入会清空卡里原有内容</strong>；<code>.img.xz</code> 压缩镜像不需要解压，直接选择即可；烧录过程中不要拔出 SD 卡，等写入和校验全部跑完；看到绿色勾和「烧录成功」后再拔读卡器。这一集做完镜像就已就绪，下一集首次上电并给机器鸭连接 Wi-Fi。</td>
+<td nowrap>1:36</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV18G2jzwEVb/">B 站</a></td>
+</tr>
+<tr>
 <td nowrap>下一集</td>
-<td>烧录 SD 卡系统镜像——硬件接线完成，让机器鸭真正跑起来。</td>
+<td>首次上电、连接 Wi-Fi——镜像备好，让机器鸭真正跑起来。</td>
 <td nowrap>待更新</td>
 <td>—</td>
 </tr>
