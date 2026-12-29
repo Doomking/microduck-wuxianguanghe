@@ -119,7 +119,7 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 
 ## 📺 Step-by-step video tutorials
 
-**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 17 episodes published as of 2026-12-27 (QR codes for the recording account are in [Follow me](#follow-me) above):
+**[Bilibili series "机器鸭教程" (hand-holding MicroDuck tutorials)](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** — recorded by **无限光河**, who maintains this repository. Each episode covers one step, with the parts in hand and the matching debug console on screen. 18 episodes published as of 2026-12-29 (QR codes for the recording account are in [Follow me](#follow-me) above):
 
 <table>
 <thead>
@@ -229,8 +229,14 @@ This repository is maintained by **无限光河 (Infinite Light River)**. Build 
 <td nowrap><a href="https://www.bilibili.com/video/BV18G2jzwEVb/">Bilibili</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV13i2MzCEMQ/">18</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV13i2MzCEMQ/">First power-on and Wi-Fi setup</a>: with the image on the SD card, the duck boots for the first time. The episode walks through inserting the SD card with the power off, confirming the servo and IMU wiring, connecting 7.4 V power, joining the hotspot whose name starts with Microduck (default password <code>microduck</code>), opening <code>http://10.42.0.1:8000</code> to choose the home Wi-Fi, and checking the battery, servos, IMU, camera and ToF in the Studio console. Key points: <strong>never insert or remove the SD card while powered</strong>, and confirm the servo and IMU wiring before switching on; first use also needs the IMU coarse calibration, servo centre calibration and the main program write, and set a login password before a public demo so nearby people cannot join the hotspot and drive the duck.</td>
+<td nowrap>1:53</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV13i2MzCEMQ/">Bilibili</a></td>
+</tr>
+<tr>
 <td nowrap>Next</td>
-<td>First power-on and Wi-Fi setup — image ready, now bring the duck to life.</td>
+<td>Servo calibration and tuning — the duck takes its first step.</td>
 <td nowrap>TBA</td>
 <td>—</td>
 </tr>

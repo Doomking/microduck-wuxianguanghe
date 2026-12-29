@@ -111,7 +111,7 @@
 
 ## 📺 保姆级视频教程
 
-**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-27 已更新 17 集（录制账号的二维码见上文[关注我](#关注我)）：
+**[B 站合集《机器鸭教程》](https://space.bilibili.com/3546592221071946/lists/9772562?type=season)** —— 本仓库维护者 **无限光河** 自己录的保姆级教程，手上的零件和屏幕里的调试台一一对应，一集一个环节。截至 2026-12-29 已更新 18 集（录制账号的二维码见上文[关注我](#关注我)）：
 
 <table>
 <thead>
@@ -221,8 +221,14 @@
 <td nowrap><a href="https://www.bilibili.com/video/BV18G2jzwEVb/">B 站</a></td>
 </tr>
 <tr>
+<td nowrap><a href="https://www.bilibili.com/video/BV13i2MzCEMQ/">第 18 集</a></td>
+<td width="420"><a href="https://www.bilibili.com/video/BV13i2MzCEMQ/">上电配网</a>：系统镜像写好之后，机器鸭的首次上电与 Wi-Fi 配网。从断电状态下插入 SD 卡、确认舵机与 IMU 接线无误、接通 7.4V 电源，到连上 Microduck 开头的热点（默认密码 <code>microduck</code>）、访问 <code>http://10.42.0.1:8000</code> 选择家里的 Wi-Fi，再到 Studio 控制台检查电池、舵机、IMU、摄像头和 TOF 状态，完整走一遍首次启动。要点：<strong>不要带电插拔 SD 卡</strong>，接电源前先确认舵机和 IMU 接线；出厂首次使用还要完成 IMU 粗校、舵机中位校准和主程序写入；外出演示前记得设置登录密码，避免附近的人直接连接热点控制机器鸭。</td>
+<td nowrap>1:53</td>
+<td nowrap><a href="https://www.bilibili.com/video/BV13i2MzCEMQ/">B 站</a></td>
+</tr>
+<tr>
 <td nowrap>下一集</td>
-<td>首次上电、连接 Wi-Fi——镜像备好，让机器鸭真正跑起来。</td>
+<td>舵机标定与调试——让机器鸭迈出自己的第一步。</td>
 <td nowrap>待更新</td>
 <td>—</td>
 </tr>
